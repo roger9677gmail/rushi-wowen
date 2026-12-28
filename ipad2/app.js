@@ -34,7 +34,10 @@
   function save() {
     win.clearTimeout(saveTimer);
     saveTimer = 0;
-    if (current) visits[current.id].offset = reader.position();
+    if (current) {
+      visits[current.id].offset = reader.position();
+      if (!playing) visits[current.id].mark = reader.bookmark();
+    }
     try { win.localStorage.setItem(key, JSON.stringify(saved)); }
     catch (ignore) {
       if (!writeError) notice('無法儲存進度，請確認未使用私密瀏覽及裝置空間足夠。');
@@ -140,7 +143,7 @@
     if (vn + 1 < current.volumes.length && prefs.continuous) next();
     else notice(vn + 1 < current.volumes.length ? '本卷圓滿。點自動捲動可讀下一卷。' : '讀誦圓滿');
   }
-  function open(book, index, offset, start, line) {
+  function open(book, index, offset, start, line, mark) {
     var id = ++requestId, volume = book.volumes[index];
     if (current) reader.pause();
     getJSON(volume.file, function (rows) {
@@ -158,7 +161,7 @@
       show('home', false);
       show('reading', true);
       reader.mount(rows, data.syllables, prefs, offset, { progress: progress,
-        playing: changePlay, end: end, tap: toggle });
+        playing: changePlay, end: end, tap: toggle }, mark);
       save();
       changePlay(false);
       if (start && !doc.hidden && el('shade').classList.contains('hide')) reader.play();
@@ -173,7 +176,7 @@
     if (play && v.percent === 100 && v.volume + 1 < book.volumes.length) {
       v = {volume: v.volume + 1, offset: 0};
     }
-    open(book, v.volume, v.offset, play);
+    open(book, v.volume, v.offset, play, 0, v.mark);
   }
   function home() {
     requestId++;

@@ -4,7 +4,7 @@
   var stage, sheet, lines, syllables, options, callbacks;
   var rows, total, pitch, gutter, across, viewport, travel, rate;
   var visible, base, painted, cursor, playing, frame, then, lastProgress;
-  var drag, resizeTimer, lastTouch;
+  var drag, resizeTimer, resizeFrame, lastTouch, pivot;
   var han = /[\u3400-\u9fff\uf900-\ufaff]|[\ud840-\ud88b][\udc00-\udfff]/;
   var opening = /[「『《]/;
   var closing = /[，。！？、：；」』》．…—]/;
@@ -159,35 +159,91 @@
     sheet.style.transform = transform;
   }
 
+  // The last lines must stay on screen at 100%, so paint() spreads a volume
+  // over less than rows.length * pitch. Read the actual leading row instead
+  // of inferring it from the percentage or the logical progress cursor.
+  function bookmark() {
+    if (!rows || !rows.length || cursor <= 0) return null;
+    if (pivot && painted === pivot.px) return pivot.mark;
+    var bounds = stage.getBoundingClientRect(), range = doc.createRange();
+    var i = Math.max(0, Math.floor(painted / pitch) - 1);
+    var cell, box, edge, offset, before;
+    for (; i < rows.length && visible[i]; i++) {
+      cell = visible[i].querySelector('.lr-han');
+      if (!cell) continue;
+      // Measure the Han text itself, excluding the extra width for Zhuyin.
+      range.selectNodeContents(cell);
+      box = range.getBoundingClientRect();
+      edge = options.vertical ? bounds.right - (box.left + box.right) / 2 :
+        (box.top + box.bottom) / 2 - bounds.top;
+      if (edge < 0) continue;
+      offset = rows[i].offset;
+      for (before = cell.previousSibling; before; before = before.previousSibling) {
+        offset += before.textContent.length;
+      }
+      // While this line is still visible, rotating again must not choose an
+      // earlier character just because more text fits on the wider line.
+      if (pivot && i === pivot.row) offset = pivot.mark.offset;
+      return { offset: offset, phase: painted / pitch - i };
+    }
+    return null;
+  }
+
+  // Keep the progress slider and saved offset unchanged by rewrapping.
+  // Only progress is interpolated. Touch and playback still move uniformly.
+  function logicalCursor() {
+    if (!pivot || cursor >= rows.length) return cursor;
+    if (cursor < pivot.at) return cursor * pivot.logical / pivot.at;
+    return pivot.logical + (cursor - pivot.at) *
+      (rows.length - pivot.logical) / (rows.length - pivot.at);
+  }
   function position() {
     if (!rows || !rows.length) return 0;
-    if (cursor >= rows.length) return total;
-    var i = Math.floor(cursor), row = rows[i];
-    return row.offset + Math.floor((cursor - i) * (row.end - row.start) + .000001);
+    var value = logicalCursor();
+    if (value >= rows.length) return total;
+    var i = Math.floor(value), row = rows[i];
+    return row.offset + Math.floor((value - i) * (row.end - row.start) + .000001);
   }
   function report() {
     lastProgress = Date.now();
-    emit('progress', position(), total, rows[Math.min(rows.length - 1, Math.floor(cursor))].line);
+    emit('progress', position(), total, rows[Math.min(rows.length - 1, Math.floor(logicalCursor()))].line);
   }
   function move(value, force) {
     cursor = clamp(value, 0, rows.length);
     paint();
     if (force || Date.now() - lastProgress >= 200) report();
   }
-  function seek(offset) {
-    if (!rows || !rows.length) return;
-    var lo = 0, hi = rows.length, mid, row;
-    offset = clamp(Math.round(Number(offset) || 0), 0, total);
+  function rowAt(offset) {
+    var lo = 0, hi = rows.length, mid;
     while (hi - lo > 1) {
       mid = Math.floor((hi + lo) / 2);
       if (rows[mid].offset > offset) hi = mid;
       else lo = mid;
     }
-    row = rows[lo];
-    move(lo + (offset - row.offset) / (row.end - row.start), true);
+    return lo;
   }
-  function layout(offset) {
+  function seek(offset, mark) {
+    if (!rows || !rows.length) return;
+    offset = clamp(Math.round(Number(offset) || 0), 0, total);
+    var i = rowAt(offset), row = rows[i];
+    var value = i + (offset - row.offset) / (row.end - row.start);
+    pivot = null;
+    if (mark && offset > 0 && travel > 2 && mark.offset >= 0 && mark.offset < total &&
+        typeof mark.phase === 'number' && isFinite(mark.phase)) {
+      var first = rowAt(mark.offset);
+      // At 100% the final sentence may wrap onto more lines. Preserve its
+      // beginning too, without accidentally finishing a still-playing volume.
+      var limit = offset === total ? travel : Math.floor(travel) - 1;
+      var px = clamp(Math.round((first + mark.phase) * pitch), 1, limit);
+      pivot = { mark: mark, row: first, px: Math.round(px), at: px * rows.length / travel, logical: value };
+      value = pivot.at;
+    }
+    move(value, true);
+  }
+  function layout(offset, mark) {
     var vertical = options.vertical, i, words = 0;
+    drag = null;
+    then = 0;
     across = vertical ? stage.clientHeight : stage.clientWidth;
     viewport = vertical ? stage.clientWidth : stage.clientHeight;
     gutter = Math.round(Math.min(across * .055, 46));
@@ -206,28 +262,36 @@
     painted = -1;
     sheet.className = 'lr-sheet' + (vertical ? ' lr-vertical' : '') + (options.zhuyin ? ' lr-notes' : '');
     sheet.innerHTML = '';
-    seek(offset);
+    seek(offset, mark);
   }
-  function configure(prefs, initialOffset) {
+  function configure(prefs, initialOffset, initialMark) {
     if (!stage) return;
     var old = options;
-    options = {
+    var next = {
       size: clamp(Number(prefs.size) || 32, 18, 48),
       vertical: !!prefs.vertical,
       zhuyin: !!prefs.zhuyin,
       speed: clamp(Number(prefs.speed) || 1, .2, 4)
     };
-    if (!old || old.size !== options.size || old.vertical !== options.vertical ||
-        old.zhuyin !== options.zhuyin) layout(old ? position() : initialOffset);
+    var changed = !old || old.size !== next.size || old.vertical !== next.vertical ||
+      old.zhuyin !== next.zhuyin;
+    var mark = old && changed ? bookmark() : initialMark;
+    options = next;
+    if (changed) layout(old ? position() : initialOffset, mark);
   }
   function resize() {
+    if (resizeFrame) win.cancelAnimationFrame(resizeFrame);
+    resizeFrame = 0;
     if (!stage || !stage.clientWidth || !stage.clientHeight) return;
     if (stage.clientWidth !== (options.vertical ? viewport : across) ||
-        stage.clientHeight !== (options.vertical ? across : viewport)) layout(position());
+        stage.clientHeight !== (options.vertical ? across : viewport)) layout(position(), bookmark());
   }
   function queueResize() {
+    drag = null;
+    if (!resizeFrame) resizeFrame = win.requestAnimationFrame(resize);
+    // On iOS 9, orientationchange can precede the final Safari dimensions.
     win.clearTimeout(resizeTimer);
-    resizeTimer = win.setTimeout(resize, 130);
+    resizeTimer = win.setTimeout(resize, 250);
   }
   function pause() {
     if (!playing) return;
@@ -238,7 +302,7 @@
   }
   function tick(now) {
     if (!playing) return;
-    var dt = then ? clamp(now - then, 0, 64) : 0;
+    var dt = then && !resizeFrame ? clamp(now - then, 0, 64) : 0;
     then = now;
     move(cursor + dt * rate * options.speed / 1000);
     if (!playing) return;
@@ -249,7 +313,7 @@
   }
   function play() {
     if (playing || !rows || !rows.length) return;
-    if (cursor >= rows.length) seek(0);
+    if (position() === total) seek(0);
     playing = true;
     then = 0;
     frame = win.requestAnimationFrame(tick);
@@ -320,11 +384,14 @@
     if (!stage) return;
     pause();
     win.clearTimeout(resizeTimer);
+    if (resizeFrame) win.cancelAnimationFrame(resizeFrame);
+    resizeFrame = 0;
+    pivot = null;
     listen('removeEventListener');
     stage.innerHTML = '';
     stage = sheet = rows = visible = lines = syllables = drag = options = callbacks = null;
   }
-  function mount(volume, table, prefs, offset, events) {
+  function mount(volume, table, prefs, offset, events, mark) {
     destroy();
     stage = doc.getElementById('stage');
     stage.setAttribute('tabindex', '0');
@@ -335,8 +402,8 @@
     callbacks = events;
     lastTouch = 0;
     listen('addEventListener');
-    configure(prefs, offset);
+    configure(prefs, offset, mark);
   }
   win.LiteReader = { mount: mount, configure: configure, resize: resize,
-    seek: seek, position: position, play: play, pause: pause, destroy: destroy };
+    seek: seek, position: position, bookmark: bookmark, play: play, pause: pause, destroy: destroy };
 }(window, document));
