@@ -1,0 +1,157 @@
+"""Mobile PWA smoke test. Run python tools/check_reader.py --browser both."""
+
+import argparse
+import os
+import sys
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BOOKS = {
+    "diamond": ("法會因由分第一", "應化非真分第三十二"),
+    "medicine": ("藥師琉璃光如來", "信受奉行"),
+    "amitabha": ("阿彌陀佛", "作禮而去"),
+    "lotus": ("爾時無盡意菩薩", "三藐三菩提心"),
+}
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def end_headers(self):
+        # The offline navigation must use the app cache, not the HTTP cache.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
+def open_book(page, book):
+    page.locator(f'.book-card [data-open="{book}"]').first.tap()
+    page.locator("#sutra").wait_for()
+    page.evaluate("document.fonts.ready.then(() => true)")
+    text = "".join(page.locator("#sutra").inner_text().split())
+    for phrase in BOOKS[book]:
+        assert phrase in text, f"{book} missing {phrase}"
+    assert page.locator("#viewport").evaluate("el => el.scrollHeight > el.clientHeight && el.clientHeight > 0")
+
+
+def check_width(page):
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "page overflow"
+    for selector in ("#viewport", "#play", "#speed", "#progress", "[data-action=back]"):
+        box = page.locator(selector).bounding_box()
+        size = page.viewport_size
+        assert box and -1 <= box["x"] < box["x"] + box["width"] <= size["width"] + 1, (selector, box)
+        assert -1 <= box["y"] < box["y"] + box["height"] <= size["height"] + 1, (selector, box)
+
+
+def speed_sample(page, ms=1000):
+    # Use measured elapsed time so slow CI frames do not inflate the result.
+    return page.locator("#viewport").evaluate("""async (el, ms) => {
+        const top = el.scrollTop, start = performance.now();
+        await new Promise(resolve => setTimeout(resolve, ms));
+        return (el.scrollTop - top) * 1000 / (performance.now() - start);
+    }""", ms)
+
+
+def expect_progress(page, fraction):
+    page.wait_for_function("""target => {
+        const el = document.querySelector('#viewport');
+        return Math.abs(el.scrollTop / (el.scrollHeight - el.clientHeight) - target) < 0.02;
+    }""", arg=fraction)
+
+
+def install(page):
+    # WebKit's simulated offline mode can block the service worker itself.
+    # Shut down the server instead, then reload from the installed cache.
+    handler = partial(Handler, directory=str(ROOT))
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            page.goto(f"http://127.0.0.1:{server.server_port}/")
+            page.locator(".book-card [data-open=diamond]").first.wait_for()
+            page.wait_for_function("""async () => {
+                const reg = await navigator.serviceWorker.getRegistration();
+                return reg?.active?.state === 'activated';
+            }""")
+        finally:
+            server.shutdown()
+
+
+def check_reader(page):
+    install(page)
+    page.reload()
+    assert page.evaluate("!!navigator.serviceWorker.controller"), "offline page uncontrolled"
+    for book in ("medicine", "amitabha", "lotus", "diamond"):
+        page.locator(".book-card [data-open=diamond]").first.wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "shelf overflow"
+        open_book(page, book)
+        check_width(page)
+        if book == "amitabha":
+            page.locator("#progress").fill("990")
+            for _ in range(2):
+                page.locator("[data-action=focus]:visible").tap()
+                assert page.locator("#percent").text_content() == "99%"
+            page.locator("#progress").fill("0")
+        if book != "diamond":
+            page.locator("[data-action=back]").tap()
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    check_width(page)
+    speed = page.locator("#speed")
+    assert speed.input_value() == "10"
+    page.locator("#play").tap()
+    page.wait_for_function("document.querySelector('#viewport').scrollTop > 1")
+    slow = speed_sample(page)
+    speed.fill("40")
+    fast = speed_sample(page)
+    page.locator("#play").tap()
+    assert slow > 0 and fast > 1.8 * slow, (slow, fast)
+    assert abs(speed_sample(page, 500)) < 1, "scrolling continued after pause"
+    print(f"  speed {slow:.1f} -> {fast:.1f} px/s, pause OK")
+
+    page.locator("#progress").fill("400")
+    expect_progress(page, 0.4)
+    rail = page.locator("#progress")
+    left = rail.bounding_box()["x"]
+    for value in ("100", "350", "700", "940", "400"):
+        rail.fill(value)
+        assert abs(rail.bounding_box()["x"] - left) < 1, "unstable progress slider"
+    page.locator("[data-action=back]").tap()
+    page.locator("#shelf").wait_for()
+    page.reload()
+    open_book(page, "diamond")
+    expect_progress(page, 0.4)
+    print("  offline reload, four books, mobile layout and saved progress OK")
+
+
+def run(engine):
+    print(engine, flush=True)
+    cache = ROOT / "work" / "browsers" if engine == "webkit" else Path.home() / "AppData/Local/ms-playwright"
+    env = {}
+    if sys.platform == "win32" and cache.is_dir() and "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
+        env["PLAYWRIGHT_BROWSERS_PATH"] = str(cache)
+    with patch.dict(os.environ, env), sync_playwright() as pw:
+        browser = getattr(pw, engine).launch()
+        try:
+            page = browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True)
+            page.set_default_timeout(10000)
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+            check_reader(page)
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=["chromium", "webkit", "both"], default="chromium")
+    selected = parser.parse_args().browser
+    for name in (["chromium", "webkit"] if selected == "both" else [selected]):
+        run(name)

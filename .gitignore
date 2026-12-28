@@ -1,0 +1,7 @@
+work/
+__pycache__/
+*.pyc
+*.zip
+.DS_Store
+Thumbs.db
+debug.log

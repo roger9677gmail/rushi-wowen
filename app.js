@@ -1,0 +1,630 @@
+'use strict';
+
+const $ = (selector, parent = document) => parent.querySelector(selector);
+const paths = {
+  book: '<path d="M12 6C9 4 6 3.5 2 4.6v14c4-1.1 7-.6 10 1.4 3-2 6-2.5 10-1.4v-14C18 3.5 15 4 12 6v14"/>',
+  star: '<path d="m12 2.5 3 6.1 6.7 1-4.8 4.7 1.1 6.8-6-3.2-6 3.2 1.1-6.8-4.8-4.7L9 8.6Z"/>',
+  history: '<path d="M3 4v5h5M3.6 8.8a9 9 0 1 1-.1 6.1M12 7v5l3.5 2"/>',
+  gear: '<path d="m9.7 2.3-.6 2.3L7 5.8l-2.3-.6-2.2 3.7 1.7 1.7v2.8l-1.7 1.7 2.2 3.7 2.3-.6 2.1 1.2.6 2.3h4.6l.6-2.3 2.1-1.2 2.3.6 2.2-3.7-1.7-1.7v-2.8l1.7-1.7-2.2-3.7-2.3.6-2.1-1.2-.6-2.3Z"/><circle cx="12" cy="12" r="3.5"/>',
+  search: '<circle cx="10.8" cy="10.8" r="7.5"/><path d="m16.5 16.5 5 5"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
+  right: '<path d="m9 5 7 7-7 7"/>',
+  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  play: '<path fill="currentColor" d="M6 4.7Q6 3 7.6 4l12 7q1.6 1 0 2l-12 7Q6 21 6 19.3Z"/>',
+  pause: '<path stroke-width="4" d="M8 5v14M16 5v14"/>',
+  list: '<path d="M9 5h12M9 12h12M9 19h12M3 5h1M3 12h1M3 19h1"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  minus: '<path d="M5 12h14"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  expand: '<path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/>',
+  shrink: '<path d="M4 9h5V4m6 0v5h5M9 20v-5H4m11 5v-5h5"/>',
+  edit: '<path d="m16 4 4 4M3 21l5-1L21 7q1-1-1-3t-3-1L4 16Z"/>',
+  scroll: '<path d="M6 4h12v13M6 4a3 3 0 0 0-3 3v3h3m0-6v14q0 3 3 3h10a2.5 2.5 0 0 0 0-5H9q2 3 0 5M10 8h4m-4 4h4"/>',
+  sun: '<path d="M2 17h20M5 20h14M6 14a6 6 0 0 1 12 0M12 2v2M2 9l2 1m16 0 2-1M5 5l1.5 1.5M19 5l-1.5 1.5"/>'
+};
+const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round">${paths[name]}</svg>`;
+document.querySelectorAll('[data-icon]').forEach(i => i.outerHTML = icon(i.dataset.icon));
+const text = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+const read = key => {
+  try { return JSON.parse(localStorage.getItem('sutra.' + key)); }
+  catch { return null; }
+};
+function save(key, value) {
+  try {
+    localStorage.setItem('sutra.' + key, JSON.stringify(value));
+    return true;
+  } catch {
+    notify('無法儲存，請確認此裝置的可用空間');
+    return false;
+  }
+}
+let toastTimer;
+function notify(message) {
+  const note = $('#notice');
+  note.textContent = message;
+  note.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => note.hidden = true, 2200);
+}
+
+const defaults = { size: 26, speed: 10, spacing: 1.95, scheme: 'paper', font: 'serif', awake: true, continuous: false };
+const prefs = { ...defaults, ...read('settings') };
+const visits = read('history') || {};
+const favorites = new Set(read('stars') || []);
+let personal = read('books') || [];
+const catalog = () => [...window.FOUR, ...personal];
+const findBook = id => catalog().find(b => b.id === id);
+const bodyOf = b => b.sections.flatMap(s => s.paragraphs).join('\n');
+const sizeOf = b => (bodyOf(b).match(/[\p{L}\p{N}]/gu) || []).length;
+const nameOf = b => b.id === 'lotus' ? '觀世音菩薩普門品' : b.title;
+const preface = b => b.id === 'medicine' ? '唐・玄奘 譯' : b.custom ? '自訂經文' : '姚秦・鳩摩羅什 譯';
+const historyBooks = () => catalog().filter(b => visits[b.id]).sort((a,b) => visits[b.id].time - visits[a.id].time);
+const modal = $('#sheet'), panel = $('#panel'), viewer = $('#viewport'), reader = $('#reader');
+let tab = 'library', current = null, homeY = 0;
+
+function applySettings() {
+  const root = document.documentElement;
+  root.dataset.scheme = prefs.scheme;
+  root.dataset.font = prefs.font;
+  root.style.setProperty('--size', prefs.size + 'px');
+  root.style.setProperty('--spacing', prefs.spacing);
+  $('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--paper').trim();
+}
+function renderHero() {
+  const last = historyBooks()[0];
+  const book = last || FOUR[0];
+  const visit = visits[book.id];
+  const chapter = book.sections[visit?.section || 0]?.title;
+  const label = visit ? (visit.percent === 100 ? '再次讀誦' : '繼續讀誦') : '今日讀誦';
+  const title = book.id === 'medicine' ? '藥師琉璃光如來<wbr><span>本願功德經</span>' : text(nameOf(book));
+  return `<section class="hero">
+    <div class="hero-copy">
+      <div class="eyebrow">${icon(visit ? 'history' : 'sun')}${label}<i></i></div>
+      <h1 class="${nameOf(book).length > 9 ? 'long' : ''}">${title}</h1>
+      <p>${book.custom ? '自訂經文' : '四合經'}${chapter ? '　·　' + text(chapter) : ''}${visit ? '　·　' + visit.percent + '%' : ''}</p>
+      <button class="primary" data-start="${book.id}">${icon('play')}${visit ? label : '開始讀誦'}</button>
+    </div>
+  </section>`;
+}
+function favoriteLabel(b) {
+  return (favorites.has(b.id) ? '取消收藏' : '收藏') + nameOf(b);
+}
+function renderCard(b) {
+  const count = sizeOf(b);
+  const visit = visits[b.id];
+  const progress = visit?.percent || 0;
+  const date = tab === 'history' ? new Date(visit.time).toLocaleDateString('zh-TW') : '';
+  const desc = date || count.toLocaleString('zh-TW') + ' 字';
+  const info = progress ? (progress === 100 ? '已讀畢' : '已讀 ' + progress + '%') : '約 ' + Math.max(1, Math.round(count / 180)) + ' 分鐘';
+  return `<div class="book-card">
+    <button class="open-book" data-open="${b.id}" aria-label="讀誦${text(nameOf(b))}">
+      <span class="cover ${b.custom ? 'personal' : b.id}" aria-hidden="true">${b.custom ? icon('scroll') : ''}</span>
+      <span class="details">
+        <strong>${text(nameOf(b))}</strong>
+        <span class="author">${preface(b)}</span>
+        <small>${icon('book')}${desc}<i></i>${icon(progress ? 'history' : 'clock')}${info}</small>
+      </span>
+    </button>
+    <button class="icon star" data-star="${b.id}" aria-pressed="${favorites.has(b.id)}" aria-label="${text(favoriteLabel(b))}">${icon('star')}</button>
+    ${b.custom ? `<button class="icon edit" data-edit="${b.id}" aria-label="編輯${text(b.title)}">${icon('edit')}</button>` : ''}
+  </div>`;
+}
+function group(title, books, allowAdd = false) {
+  return `<section class="books">
+    <div class="group-head">
+      <h2>${title}</h2><span class="count">${books.length} 部</span>
+      <div class="rule"></div>
+      ${allowAdd ? `<button data-action="add" class="add">${icon('plus')}新增經文</button>` : ''}
+    </div>
+    <div class="cards">${books.map(renderCard).join('')}</div>
+  </section>`;
+}
+function renderHome() {
+  const favoritesTab = tab === 'favorites';
+  const books = favoritesTab ? catalog().filter(b => favorites.has(b.id)) : historyBooks();
+  const title = favoritesTab ? '我的收藏' : '讀誦紀錄';
+  const empty = `<div class="empty">${icon(favoritesTab ? 'star' : 'history')}
+    <p>${favoritesTab ? '點按經名旁的星號，就能在這裡找到常讀的經文。' : '開始讀誦後，這裡會記下每部經的上次進度。'}</p>
+    <button class="primary" data-tab="library">回到經藏</button></div>`;
+  $('#shelf').innerHTML = (tab === 'library'
+    ? renderHero() + group('四合經', FOUR, true) + (personal.length ? group('自訂經文', personal) : '')
+    : group(title, books) + (books.length ? '' : empty))
+    + `<footer><button data-action="about">經文出處</button><i></i><button data-action="install">加入主畫面</button></footer>`;
+  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
+}
+function toggleStar(b) {
+  if (favorites.has(b.id)) favorites.delete(b.id);
+  else favorites.add(b.id);
+  save('stars', [...favorites]);
+  if (current) updateStar();
+  else renderHome();
+  notify(favorites.has(b.id) ? '已加入我的收藏' : '已取消收藏');
+}
+
+// Anchor progress to a paragraph and the fraction already read within it.
+// Pixel coordinates alone would move readers to the wrong verse after resizing.
+let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
+let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
+let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
+function measure() {
+  maxScroll = Math.max(0, viewer.scrollHeight - viewer.clientHeight);
+  anchors = [...viewer.querySelectorAll('[data-part]')].map(el => ({
+    y: el.offsetTop, section: Number(el.dataset.part), node: el
+  }));
+  chapters = anchors.filter(a => a.node.tagName === 'H2');
+  const textHeight = $('#end').offsetTop - (anchors[0]?.y || 0);
+  baseSpeed = Math.max(2, Math.min(100, textHeight * 3 / Math.max(1, sizeOf(current))));
+}
+function snapshot() {
+  const y = clamp(viewer.scrollTop, 0, maxScroll);
+  while (readingIndex > 0 && anchors[readingIndex].y > y + 8) readingIndex--;
+  while (readingIndex + 1 < anchors.length && anchors[readingIndex + 1].y <= y + 8) readingIndex++;
+  const anchor = anchors[readingIndex];
+  const height = (anchors[readingIndex + 1]?.y || $('#end').offsetTop) - anchor.y;
+  const pct = maxScroll ? (y >= maxScroll - 1 ? 100 : Math.min(99, Math.round(y / maxScroll * 100))) : 0;
+  return { index: readingIndex, ratio: (y - anchor.y) / Math.max(1, height), top: y < 1,
+    percent: pct, section: anchor.section, time: Date.now() };
+}
+function updatePosition() {
+  if (!current || !anchors.length) return;
+  const mark = lastSnapshot = snapshot();
+  const section = current.sections[mark.section];
+  $('#chapter-name').textContent = section.title || '經文目錄';
+  $('#percent').textContent = mark.percent + '%';
+  $('#progress').value = maxScroll ? Math.round(viewer.scrollTop / maxScroll * 1000) : 0;
+  $('#progress').setAttribute('aria-valuetext', mark.percent + '%');
+  paintRange($('#progress'));
+  if (mark.time - savedAt > 1800) saveProgress();
+  else if (!saveTimer) saveTimer = setTimeout(saveProgress, 1850);
+}
+function saveProgress() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!current || !anchors.length) return;
+  const mark = visits[current.id] = snapshot();
+  savedAt = mark.time;
+  save('history', visits);
+}
+function jump(y) {
+  $('#sutra').style.transform = '';
+  pos = clamp(y, 0, maxScroll);
+  viewer.scrollTop = pos;
+  updatePosition();
+}
+function restore(mark) {
+  const anchor = anchors[mark?.index];
+  if (!anchor || mark.top) return jump(0);
+  const height = (anchors[mark.index + 1]?.y || $('#end').offsetTop) - anchor.y;
+  const target = anchor.y + mark.ratio * height;
+  // Taller viewports can expose the end without the reader having reached it.
+  if (mark.percent === 100 || target >= maxScroll - 1) jump(maxScroll * mark.percent / 100);
+  else jump(target);
+}
+function reflow(mark = lastSnapshot) {
+  if (!current) return;
+  measure();
+  restore(mark);
+}
+function updateStar() {
+  $('#reader-star').setAttribute('aria-label', favoriteLabel(current));
+  $('#reader-star').setAttribute('aria-pressed', favorites.has(current.id));
+}
+function openBook(book, auto = false, result = null, restart = false) {
+  if (!book) return;
+  if (modal.open) modal.close();
+  if (!current) {
+    homeY = window.scrollY;
+    if (!initialPage) history.pushState({reader:true}, '', '#read/' + book.id);
+  } else {
+    stop();
+    history.replaceState(history.state, '', '#read/' + book.id);
+  }
+  const mark = restart ? null : visits[book.id];
+  current = book;
+  $('#notice').hidden = true;
+  $('#home').hidden = true;
+  reader.hidden = false;
+  document.body.classList.add('reading');
+  document.title = nameOf(book) + '｜如是我聞';
+  $('.reading-title').textContent = nameOf(book);
+  updateStar();
+  const content = book.sections.map((section, index) =>
+    (section.title ? `<h2 data-part="${index}">${text(section.title)}</h2>` : '') +
+    section.paragraphs.map(p => `<p data-part="${index}">${text(p)}</p>`).join('')
+  ).join('');
+  const list = catalog(), next = list[list.indexOf(book) + 1];
+  $('#sutra').innerHTML = `<header><h1>${text(book.title)}</h1><div>${text(book.author)}</div></header>
+    ${content}
+    <div id="end"><img src="assets/lotus.svg" alt="">
+      <button data-anchor="0">回到經首</button>
+      ${next ? `<button data-open="${next.id}">下一部 ${icon('arrow')}</button>` : ''}
+    </div>`;
+  anchors = [];
+  readingIndex = savedAt = 0;
+  measure();
+  if (result) {
+    const a = anchors.filter(a => a.node.tagName === 'P')[result.index];
+    const p = a.node, i = p.textContent.indexOf(result.query);
+    if (i >= 0) {
+      const body = p.textContent;
+      p.innerHTML = text(body.slice(0, i)) + '<mark>' + text(result.query) + '</mark>' + text(body.slice(i + result.query.length));
+      jump($('mark', p).offsetTop - viewer.clientHeight * .25);
+    }
+  } else restore(mark?.percent === 100 ? null : mark);
+  paintSpeed();
+  showPlay();
+  viewer.focus({preventScroll:true});
+  if (auto) start();
+}
+function leaveReader() {
+  stop();
+  current = null;
+  lastSnapshot = null;
+  anchors = [];
+  document.body.classList.remove('reading');
+  reader.classList.remove('focus');
+  reader.hidden = true;
+  $('#home').hidden = false;
+  document.title = '如是我聞';
+  renderHome();
+  window.scrollTo(0, homeY);
+}
+function paintRange(el) {
+  el.style.setProperty('--fill', (el.value - el.min) * 100 / (el.max - el.min) + '%');
+}
+function paintSpeed() {
+  const label = (prefs.speed / 10).toFixed(1) + '×';
+  $('#speed-label').textContent = '速度 ' + label;
+  $('#speed').value = prefs.speed;
+  $('#speed').setAttribute('aria-valuetext', label);
+  paintRange($('#speed'));
+  $('[data-action=slower]').disabled = prefs.speed <= 2;
+  $('[data-action=faster]').disabled = prefs.speed >= 40;
+}
+function setSpeed(speed) {
+  prefs.speed = clamp(speed, 2, 40);
+  paintSpeed();
+  save('settings', prefs);
+}
+function showPlay() {
+  $('#play').innerHTML = playing ? icon('pause') + '暫停' : icon('play') + '自動捲動';
+  $('#play').setAttribute('aria-pressed', playing);
+}
+async function wake() {
+  if (!navigator.wakeLock || !prefs.awake || !playing || lock || document.hidden) return;
+  try {
+    const hold = await navigator.wakeLock.request('screen');
+    if (!playing || !prefs.awake || lock) return hold.release();
+    lock = hold;
+    hold.addEventListener('release', () => { if (hold === lock) lock = null; });
+  } catch { /* The platform may deny wake locks in low power mode. */ }
+}
+function stop() {
+  if (playing) {
+    playing = false;
+    cancelAnimationFrame(frame);
+    $('#sutra').style.transform = '';
+    showPlay();
+    lock?.release().catch(() => {});
+    lock = null;
+  }
+  saveProgress();
+}
+function advance(now) {
+  if (!playing) return;
+  const dt = clamp(now - then, 0, 80);
+  then = now;
+  pos = Math.min(maxScroll, pos + dt * baseSpeed * prefs.speed / 10000);
+  viewer.scrollTop = pos;
+  // Compensate for browsers that round scrollTop to whole device pixels.
+  const residual = viewer.scrollTop - pos;
+  $('#sutra').style.transform = 'translateY(' + clamp(residual, -1, 1) + 'px)';
+  if (pos < maxScroll) {
+    frame = requestAnimationFrame(advance);
+    return;
+  }
+  stop();
+  updatePosition();
+  const list = catalog(), next = list[list.indexOf(current) + 1];
+  if (prefs.continuous && next && !!current.custom === !!next.custom) {
+    openBook(next, true, null, true);
+  } else {
+    if (reader.classList.contains('focus')) toggleFocus();
+    notify('本篇讀誦完畢');
+  }
+}
+function start() {
+  if (!current || playing) return;
+  if (maxScroll < 1) return notify('已顯示全文');
+  if (viewer.scrollTop >= maxScroll - 1) jump(0);
+  pos = Math.max(0, viewer.scrollTop);
+  playing = true;
+  showPlay();
+  wake();
+  then = performance.now();
+  frame = requestAnimationFrame(advance);
+}
+function toggleFocus() {
+  const mark = snapshot();
+  const previousHeight = viewer.clientHeight;
+  const active = reader.classList.toggle('focus');
+  // Keeping the scroll range unchanged avoids skipping the final lines.
+  viewer.style.setProperty('--extra-space', Math.max(0, viewer.clientHeight - previousHeight) + 'px');
+  reflow(mark);
+  if (active) notify('輕點經文可暫停或繼續');
+}
+viewer.addEventListener('scroll', updatePosition, {passive:true});
+viewer.addEventListener('wheel', () => { if (playing) stop(); }, {passive:true});
+let press = null;
+viewer.addEventListener('pointerdown', e => {
+  press = { x: e.clientX, y: e.clientY, time: Date.now(), paused: playing };
+  if (playing) stop();
+});
+viewer.addEventListener('pointercancel', () => press = null);
+viewer.addEventListener('click', e => {
+  if (!press || e.target.closest('button') || window.getSelection()?.toString()) return;
+  const {x,y,time,paused} = press;
+  press = null;
+  if (!paused && Math.hypot(e.clientX-x, e.clientY-y) < 10 && Date.now()-time < 500) start();
+});
+$('#progress').oninput = e => jump(maxScroll * e.target.value / 1000);
+$('#speed').oninput = e => setSpeed(+e.target.value);
+window.addEventListener('resize', () => reflow());
+document.fonts.ready.then(() => reflow());
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+window.addEventListener('pagehide', stop);
+
+// Dialogs are native so that keyboard focus and VoiceOver stay in the sheet.
+function sheet(title, markup) {
+  if (playing) stop();
+  $('#modal-title').textContent = title;
+  panel.innerHTML = markup;
+  if (!modal.open) modal.showModal();
+  panel.scrollTop = 0;
+}
+modal.addEventListener('click', e => {
+  if (e.target === modal) {
+    const box = modal.getBoundingClientRect();
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) modal.close();
+  }
+});
+function settings() {
+  function choices(key, list) {
+    return '<div class="choices">' + list.map(([value,title]) => `<button data-key="${key}" data-value="${value}" aria-pressed="${prefs[key] === value}">${title}</button>`).join('') + '</div>';
+  }
+  function check(key, label) {
+    return `<label class="check">${label}<input type="checkbox" data-check="${key}" ${prefs[key] ? 'checked' : ''}></label>`;
+  }
+  sheet('閱讀設定', `
+    <div class="sample">如是我聞</div>
+    <label class="size-label">字級<input id="size" type="range" min="18" max="48" step="1" value="${prefs.size}"><output>${prefs.size}</output></label>
+    <h3>字體</h3>${choices('font', [['serif','明體'], ['sans','黑體'], ['kai','楷體']])}
+    <h3>行距</h3>${choices('spacing', [[1.6,'緊密'], [1.95,'標準'], [2.35,'寬鬆']])}
+    <h3>閱讀配色</h3>${choices('scheme', [['paper','宣紙'],['white','白瓷'],['night','夜間']])}
+    ${check('continuous','自動接續同一經集的下一部')}
+    ${check('awake','自動捲動時保持螢幕常亮')}
+    <p class="hint">${'wakeLock' in navigator ? '裝置進入低耗電模式時，螢幕仍可能自動鎖定。' : '目前瀏覽器不支援保持螢幕常亮。'}</p>
+    <button class="row-link" data-action="install">加入 iPhone 主畫面${icon('right')}</button>
+    <button class="row-link" data-action="about">經文出處與版本${icon('right')}</button>
+    <button class="full primary" data-action="close">完成</button>`);
+  const size = $('#size');
+  paintRange(size);
+  size.oninput = () => {
+    prefs.size = +size.value;
+    $('.size-label output').textContent = prefs.size;
+    paintRange(size);
+    changePrefs();
+  };
+  panel.querySelectorAll('[data-check]').forEach(el => el.onchange = () => {
+    prefs[el.dataset.check] = el.checked;
+    changePrefs();
+  });
+}
+function changePrefs() {
+  const mark = lastSnapshot;
+  applySettings();
+  save('settings', prefs);
+  reflow(mark);
+}
+function contents() {
+  const many = chapters.length > 1;
+  const items = many ? chapters : anchors.filter(a => a.node.tagName === 'P');
+  sheet('經文目錄', `<button class="row-link" data-anchor="0">${icon('book')}回到經首</button>` +
+    items.map((anchor, i) => {
+      const title = anchor.node.textContent;
+      const active = many ? lastSnapshot.section === i : anchors[readingIndex] === anchor;
+      return `<button class="row-link ${active ? 'active' : ''}" data-anchor="${anchor.y}">
+        ${text(many || title.length <= 16 ? title : title.slice(0,16) + '…')}${icon('right')}</button>`;
+    }).join(''));
+  $('.active', panel)?.scrollIntoView({block:'center'});
+}
+function about() {
+  sheet('經文出處與版本', `<div class="prose">
+    <p>四篇依<a href="https://iherlu.art/?product=c098" target="_blank" rel="noopener">和裕文化《四合經》C098</a>的目錄順序編排，採用中文維基文庫公開古譯本。未附紙本注音、儀軌及附錄，分段、標點與用字可能有別。</p>
+    <p>以下連結可查看經文底本與貢獻者。</p>
+    ${FOUR.map(b => `<a class="row-link" target="_blank" rel="noopener" href="${b.url}">${text(b.title)}${icon('arrow')}</a>`).join('')}
+    <p>經文經分段、移除註記與少數校字，依 <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a> 分享。<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/FOUR-SOURCES.md" target="_blank" rel="noopener">整理及校訂說明</a></p>
+    <p>本機字型為 Noto Serif TC 及 Noto Serif CJK TC 子集，依 SIL OFL 1.1 授權。讀誦時間以每分鐘 180 字估算。</p>
+    <p>你的收藏、進度和新增經文只儲存在目前的裝置與瀏覽器。清除網站資料後無法復原。</p>
+  </div>`);
+}
+function install() {
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  sheet('加入 iPhone 主畫面', `<div class="prose">
+    ${standalone ? '<p>目前正以主畫面 App 開啟。</p>' : `
+    <a class="qr" href="https://roger9677gmail.github.io/rushi-wowen/"><img width="180" height="180" src="assets/iphone.png" alt="如是我聞安裝網址 QR Code">使用 iPhone 相機掃描開啟</a>
+    <ol>
+      <li>用 iPhone 的 Safari 開啟此網站。</li>
+      <li>點「分享」，再選「加入主畫面」。若沒看到，請展開「檢視更多內容」。</li>
+      <li>若有「打開為網頁 App」選項，請開啟後點「加入」。</li>
+      <li>第一次從主畫面開啟時請保持連線，等候下方顯示已可離線閱讀。</li>
+    </ol>`}
+    <p id="offline-status">正在確認離線狀態…</p>
+    <a class="row-link" href="https://support.apple.com/zh-tw/guide/iphone/iphea86e5236/ios" target="_blank" rel="noopener">Apple 操作說明${icon('arrow')}</a>
+  </div>`);
+  const status = $('#offline-status');
+  status.textContent = '請在連線時透過 HTTPS 網址開啟，準備離線經文。';
+  if (location.protocol !== 'file:' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.ready.then(() => status.textContent = '經文已儲存，可離線閱讀。');
+  }
+}
+function search() {
+  sheet('搜尋經文', '<input type="search" id="query" placeholder="輸入經名或經文片段" aria-label="搜尋經名或內文" maxlength="100"><div id="results"></div>');
+  const input = $('#query');
+  const aliases = { diamond:'金剛經', medicine:'藥師經', amitabha:'彌陀經', lotus:'普門品 法華經' };
+  input.oninput = () => {
+    const q = input.value.trim();
+    const results = [];
+    for (const b of catalog()) {
+      const title = text(b.title);
+      if (!q || b.title.includes(q) || aliases[b.id]?.includes(q)) {
+        results.push(`<button class="row-link" data-open="${b.id}">${title}${icon('right')}</button>`);
+      }
+      if (!q) continue;
+      bodyOf(b).split('\n').forEach((p,index) => {
+        if (results.length >= 80 || !p.includes(q)) return;
+        const at = p.indexOf(q);
+        const clip = (at > 12 ? '…' : '') + text(p.slice(Math.max(0,at-12), at)) +
+          '<mark>' + text(q) + '</mark>' + text(p.slice(at+q.length, at+q.length+18)) + (p.length > at+q.length+18 ? '…' : '');
+        results.push(`<button class="row-link result" data-match="${index}" data-open="${b.id}">${text(nameOf(b))}<small>${clip}</small></button>`);
+      });
+    }
+    $('#results').innerHTML = results.join('') || '<p class="hint">找不到相符的經文，請試試更短的字詞。</p>';
+  };
+  input.oninput();
+  input.focus();
+}
+function editBook(b) {
+  sheet(b ? '編輯經文' : '新增經文', `<form id="editor">
+    <label>經名<input type="text" required maxlength="64" placeholder="輸入經名" value="${text(b?.title || '')}"></label>
+    <label>經文<textarea rows="8" required maxlength="200000" placeholder="貼上經文，或匯入 UTF-8 純文字檔">${b ? text(bodyOf(b)) : ''}</textarea></label>
+    <label class="upload">匯入 .txt 檔案<input type="file" accept=".txt,text/plain"></label>
+    <p class="hint">經文只保存在這部裝置，請另外保留原稿。</p>
+    <p class="error" role="alert"></p>
+    <button type="submit" class="primary full">儲存經文</button>
+    ${b ? '<button class="remove" type="button">刪除此篇經文</button>' : ''}
+  </form>`);
+  const title = $('input[type=text]', panel), body = $('textarea', panel), error = $('.error', panel);
+  $('input[type=file]', panel).onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (file.size > 800000) { error.textContent = '請選擇小於 800 KB 的文字檔。'; return; }
+    try {
+      const raw = await file.text();
+      if (raw.includes('\ufffd') || raw.includes('\0')) throw new Error();
+      body.value = raw;
+      if (!title.value) title.value = file.name.replace(/\.txt$/i,'').slice(0,64);
+      error.textContent = '';
+    } catch { error.textContent = '讀取失敗，請確認是 UTF-8 純文字檔。'; }
+  };
+  $('#editor').onsubmit = e => {
+    e.preventDefault();
+    const name = title.value.trim(), value = body.value.trim();
+    if (!name || !value || value.length > 200000) {
+      error.textContent = '請填寫經名與內文，每篇最多 20 萬字。';
+      return;
+    }
+    const id = b?.id || 'local-' + Date.now();
+    const book = {title:name, id, author:'自訂經文', custom:true,
+      sections:[{title:'', paragraphs:value.split(/\r?\n/).map(s => s.trim()).filter(Boolean)}]};
+    const list = b ? personal.map(x => x.id === id ? book : x) : [...personal,book];
+    if (!save('books',list)) { error.textContent = '裝置空間不足，尚未儲存。'; return; }
+    personal = list;
+    if (b && bodyOf(b) !== bodyOf(book)) {
+      delete visits[id];
+      save('history', visits);
+    }
+    modal.close();
+    renderHome();
+    $(`[data-open="${id}"]`)?.scrollIntoView({block:'nearest'});
+    notify('已儲存經文');
+  };
+  if (b) $('.remove').onclick = () => {
+    if (!confirm('確定要刪除《' + b.title + '》及其讀誦進度嗎？')) return;
+    const list = personal.filter(x => x.id !== b.id);
+    if (!save('books', list)) return;
+    personal = list;
+    favorites.delete(b.id);
+    delete visits[b.id];
+    save('history', visits);
+    save('stars', [...favorites]);
+    modal.close();
+    renderHome();
+  };
+}
+
+const actions = {
+  search, settings, contents, install, about,
+  add: () => editBook(),
+  close: () => modal.close(),
+  favorite: () => toggleStar(current),
+  play: () => playing ? stop() : start(),
+  focus: toggleFocus,
+  faster: () => setSpeed(prefs.speed + 1),
+  slower: () => setSpeed(prefs.speed - 1),
+  back: () => {
+    if (history.state?.reader) history.back();
+    else {
+      history.replaceState(null, '', location.pathname + location.search);
+      leaveReader();
+    }
+  }
+};
+document.addEventListener('click', e => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  const d = button.dataset;
+  if (d.tab) {
+    tab = d.tab;
+    renderHome();
+    window.scrollTo(0,0);
+  } else if (d.open) {
+    const result = d.match == null ? null : { index: Number(d.match), query: $('#query').value.trim() };
+    openBook(findBook(d.open), false, result);
+  } else if (d.start) openBook(findBook(d.start), true);
+  else if (d.star) toggleStar(findBook(d.star));
+  else if (d.edit) editBook(findBook(d.edit));
+  else if (d.anchor != null) {
+    modal.close();
+    jump(Number(d.anchor));
+  } else if (d.key) {
+    prefs[d.key] = d.key === 'spacing' ? Number(d.value) : d.value;
+    button.parentElement.querySelectorAll('button').forEach(el => el.setAttribute('aria-pressed', el === button));
+    changePrefs();
+  } else if (d.action) actions[d.action]?.();
+});
+document.addEventListener('keydown', e => {
+  if (modal.open || !current) return;
+  if (e.key === 'Escape') {
+    if (reader.classList.contains('focus')) toggleFocus();
+    else actions.back();
+  }
+  if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
+    e.preventDefault();
+    actions.play();
+  }
+  if (e.key === '+' || e.key === '=') actions.faster();
+  if (e.key === '-') actions.slower();
+  if (['ArrowDown','ArrowUp','PageUp','PageDown','Home','End'].includes(e.key) && e.target.tagName !== 'INPUT') stop();
+});
+
+function route() {
+  if (modal.open) modal.close();
+  const b = findBook(location.hash.replace('#read/', ''));
+  if (b && !current) {
+    initialPage = true;
+    openBook(b);
+    initialPage = false;
+  } else if (!b && current) leaveReader();
+}
+applySettings();
+renderHome();
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+window.addEventListener('popstate', route);
+route();
+initialPage = false;
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('./sw.js').catch(() => notify('離線經文尚未儲存，請連線後重試'));
+}
