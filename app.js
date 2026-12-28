@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.3.3';
+const APP_VERSION = '1.3.4';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -215,6 +215,7 @@ function toggleStar(b) {
 // Keep the paragraph fraction for older bookmarks. New bookmarks also pin
 // the first readable character to the top (or right) edge across rewrapping.
 let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
+let frameInterval = 1000 / 60;
 let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
 let readingVolume = null, endOffset = 0, lastPositionPaint = 0, lastSeek = -1;
@@ -259,11 +260,24 @@ function measure() {
 }
 // The fixed padding beside each glyph reserves the same space everywhere.
 // Only paint pronunciation marks close to the reader, without changing breaks.
-function showNearbyNotes(distance) {
-  if (!prefs.zhuyin || current.custom || Math.abs(distance - notesAt) < viewportSize / 2) return;
-  notesAt = distance;
-  let first = readingIndex, end = first + 1;
+function showNearbyNotes(distance, advancing) {
+  if (!prefs.zhuyin || current.custom) return;
+  if (!advancing && Math.abs(distance - notesAt) < viewportSize / 2) return;
+  // After incremental updates, the next manual seek must check both ends.
+  notesAt = advancing ? -Infinity : distance;
   const margin = Math.max(viewportSize * 1.5, 600);
+  // During playback, prepare the next paragraph before retiring an old one.
+  // Changing both ends together can invalidate the entire visible area.
+  // Refresh the full range immediately on jumps, reflow or a low buffer.
+  const ahead = (anchors[noteEnd]?.y ?? Infinity) - distance - viewportSize;
+  if (advancing && ahead > margin / 2) {
+    if (ahead < margin) anchors[noteEnd++].node.classList.add('noted');
+    else if (noteStart + 1 < noteEnd && anchors[noteStart + 1].y < distance - margin) {
+      anchors[noteStart++].node.classList.remove('noted');
+    }
+    return;
+  }
+  let first = readingIndex, end = first + 1;
   while (first > 0 && anchors[first].y > distance - margin) first--;
   while (end < anchors.length && anchors[end].y < distance + viewportSize + margin) end++;
   for (let i = noteStart; i < noteEnd; i++) {
@@ -360,10 +374,10 @@ function snapshot(distance = offset()) {
     percent: whole === 1 ? 100 : Math.min(99, Math.round(whole * 100)),
     volumePercent: pct, section: anchor.section, time: Date.now() };
 }
-function updatePosition(distance = offset()) {
+function updatePosition(distance = offset(), advancing = false) {
   if (!current || !anchors.length) return;
   const mark = lastSnapshot = snapshot(distance);
-  showNearbyNotes(distance);
+  showNearbyNotes(distance, advancing);
   const heading = anchors[anchors[mark.index].heading]?.title || '經文目錄';
   const title = readingVolume ? readingVolume.name + ' · ' + heading : heading;
   if (chapterLabel.textContent !== title) chapterLabel.textContent = title;
@@ -615,7 +629,10 @@ function advance(now) {
   }
   // Keep the fractional distance across frames, but move only the native
   // scroller. A second transform on the full text can land one frame later.
-  const dt = clamp(now - then, 0, 50);
+  // Follow the display cadence without catching up a long stall in one jump.
+  const elapsed = clamp(now - then, 0, 40);
+  const dt = Math.min(elapsed, frameInterval * 1.25);
+  if (elapsed > 0) frameInterval += (elapsed - frameInterval) * .2;
   then = now;
   pos = Math.min(maxScroll, pos + dt * baseSpeed * prefs.speed / 10000);
   const scale = window.devicePixelRatio || 1;
@@ -626,7 +643,7 @@ function advance(now) {
   }
   if (now - lastPositionPaint >= 100) {
     lastPositionPaint = now;
-    updatePosition(pos);
+    updatePosition(pos, true);
   }
   if (pos < maxScroll) {
     frame = requestAnimationFrame(advance);
@@ -655,6 +672,7 @@ function start() {
   playing = true;
   showPlay();
   wake();
+  frameInterval = 1000 / 60;
   then = performance.now();
   frame = requestAnimationFrame(advance);
 }

@@ -1,4 +1,7 @@
-"""Check fast scrolling and lazy annotation on a phone-sized offline reader."""
+"""Check 4x motion and annotations in the phone-sized offline reader.
+
+These measurements cover layout and frame pacing, not physical iPhone paints.
+"""
 import argparse
 
 from playwright.sync_api import expect
@@ -6,20 +9,136 @@ from playwright.sync_api import expect
 from check_reader import install, run
 
 
+SAMPLE = r"""async (v, vertical) => {
+    const text = document.querySelector('#sutra'), play = document.querySelector('#play');
+    const bounds = v.getBoundingClientRect();
+    const extent = vertical ? bounds.width : bounds.height;
+    const position = () => vertical ? -v.scrollLeft : v.scrollTop;
+    const start = position();
+    const axis = r => vertical ? bounds.right - r.right : r.top - bounds.top;
+    const cross = r => vertical ? r.top : r.left;
+    const size = r => vertical ? r.width : r.height;
+    const annotated = g => g.dataset.zy && getComputedStyle(g,'::before').content.includes(g.dataset.zy);
+
+    // Index a single Han character per line once. The animation loop needs
+    // only two visible probes and a check when another line enters the view.
+    const lines = [], parts = [];
+    for (const p of text.querySelectorAll('[data-part]')) {
+        const rect = p.getBoundingClientRect();
+        if (axis(rect) + size(rect) <= 0) continue;
+        if (axis(rect) > 6 * extent) break;
+        parts.push({p, start:axis(rect), length:size(rect)});
+        let last = -Infinity;
+        for (const g of p.querySelectorAll('.han')) {
+            const box = g.getBoundingClientRect(), at = axis(box);
+            if (at + size(box) <= 0 || at - last < 1) continue;
+            if (at > 6 * extent) break;
+            last = at;
+            lines.push({g, at, across:cross(box), end:at+size(box), lazy:!annotated(g)});
+        }
+    }
+    const gaps = [], faults = {reversals:0, jumps:0, drift:0, missing:0, reflow:0};
+    let prev = start, updates = 0, loaded = 0, maxStep = 0;
+    const observer = new MutationObserver(() => updates++);
+    observer.observe(document.querySelector('#percent'), {childList:true, subtree:true});
+    function sample() {
+        if (text.style.transform) throw Error('Unexpected second scroll transform');
+        const now = position(), delta = now - prev, moved = now - start;
+        if (delta < 0) faults.reversals++;
+        prev = now;
+        maxStep = Math.max(maxStep, delta);
+        const visible = lines.filter(l => l.end > moved && l.at < moved + extent);
+        if (visible.length < 2) throw Error('Too few visible lines');
+        for (const l of visible) {
+            if (l.seen && l !== visible[0] && l !== visible.at(-1)) continue;
+            const box = l.g.getBoundingClientRect();
+            if (Math.abs(axis(box) + moved - l.at) > .1 || Math.abs(cross(box) - l.across) > .1)
+                faults.drift++;
+            if (!l.g.isConnected || !annotated(l.g)) faults.missing++;
+            else if (!l.seen && l.lazy) loaded++;
+            l.seen = true;
+        }
+        return delta;
+    }
+
+    // Measure real browser frames before advancing a longer distance.
+    const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+    const next = () => new Promise(resolve => raf.call(window, resolve));
+    play.click();
+    let last = await next(), begin = last;
+    sample();
+    while (last - begin < 3000) {
+        const t = await next();
+        sample();
+        gaps.push(t-last);
+        last = t;
+    }
+    play.click();
+    observer.disconnect();
+    gaps.sort((a,b) => a-b);
+    const moved = position() - start;
+
+    // Use the reader's own playback loop to cross lazy annotation boundaries
+    // and insert a 250 ms stall into an otherwise steady 60 Hz stream.
+    const queue = new Map(), ticks = [];
+    let id = 0, stallPx = 0;
+    window.requestAnimationFrame = fn => { queue.set(++id, fn); return id; };
+    window.cancelAnimationFrame = key => queue.delete(key);
+    try {
+        play.click();
+        let clock = performance.now();
+        for (let i = 0; i < 3000 && prev-start < 5*extent; i++) {
+            const callbacks = [...queue.values()];
+            queue.clear();
+            if (!callbacks.length) throw Error('Playback stopped');
+            const late = i % 31 === 30;
+            clock += late ? 250 : 1000/60;
+            for (const fn of callbacks) fn(clock);
+            const delta = sample();
+            if (late) stallPx = Math.max(stallPx, delta);
+            else if (i) ticks.push(delta);
+        }
+        play.click();
+    } finally {
+        window.requestAnimationFrame = raf;
+        window.cancelAnimationFrame = cancel;
+    }
+    // Allow one pixel of rounding. A stall on a steady 60 Hz display should
+    // advance by at most 1.5 normal frames, without catch-up on later ticks.
+    const speed = ticks.reduce((a,b) => a+b, 0) * 60 / ticks.length;
+    faults.jumps = ticks.filter(step => step > speed/60 + 1.1).length;
+    if (stallPx > speed*1.5/60 + 1.1) faults.jumps++;
+    await next();
+    await next();
+    if (position() !== prev) throw Error('Scrolling continued after pause');
+    for (const part of parts) {
+        const rect = part.p.getBoundingClientRect();
+        if (Math.abs(axis(rect) + prev - start - part.start) > .1 ||
+            Math.abs(size(rect) - part.length) > .1) faults.reflow++;
+    }
+    return {frames:gaps.length, p95ms:+gaps[Math.floor(gaps.length*.95)].toFixed(1),
+            updates, moved, loaded, maxStep, stallPx, ...faults};
+}"""
+
+
 def check_notes(view):
-    # Every on-screen annotation must be painted, including after long jumps.
-    assert view.evaluate("""v => {
+    # Sample a syllable in each on-screen paragraph after long jumps.
+    result = view.evaluate("""v => {
       const screen = v.getBoundingClientRect();
       const near = [...v.querySelectorAll('[data-part]')].filter(p => {
         const r = p.getBoundingClientRect();
         return r.top < screen.bottom && r.bottom > screen.top &&
                r.left < screen.right && r.right > screen.left;
       });
-      return near.length > 0 && near.every(p => {
+      const missing = near.filter(p => {
         const glyph = p.querySelector('.han');
-        return !glyph || getComputedStyle(glyph, '::before').content.includes(glyph.dataset.zy);
+        return glyph && !getComputedStyle(glyph, '::before').content.includes(glyph.dataset.zy);
       });
+      return {visible:near.length, missing:missing.map(p => p.textContent.slice(0,12)),
+              width:v.scrollWidth, height:v.scrollHeight};
     }""")
+    assert result['visible'] and not result['missing'], result
+    return result['width'], result['height']
 
 
 def test_scroll(page):
@@ -33,49 +152,36 @@ def test_scroll(page):
     page.locator('[data-open=fahua]').first.tap()
     view = page.locator('#viewport')
     view.wait_for()
-    expect(page.locator('#toggle-zhuyin')).to_have_attribute('aria-pressed', 'true')
     page.locator('#speed').fill('40')
-    for vertical in (False, True):
-        if vertical:
+    results = []
+    for vertical, size in [(False, 26), (False, 48), (True, 26), (True, 48)]:
+        if results:
+            # Discard the prior run's synthetic frame timestamps. Opening the
+            # same reader URL also checks the saved 4x and annotation settings.
+            page.reload()
+            view.wait_for()
             page.locator('#reader [data-action=settings]').tap()
-            page.locator('[data-value=vertical]').tap()
+            page.locator('#size').fill(str(size))
+            if vertical and size == 26:
+                page.locator('[data-value=vertical]').tap()
             page.locator('#sheet header [data-action=close]').tap()
+        expect(page.locator('#toggle-zhuyin')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#speed')).to_have_attribute('aria-valuetext', '4.0×')
+        page.evaluate('document.fonts.ready.then(() => true)')
+        dimensions = check_notes(view)
         for jump in (750, 130, 450):
             page.locator('#progress').fill(str(jump))
-            check_notes(view)
-        result = view.evaluate("""async (v, vertical) => {
-          const play = document.querySelector('#play');
-          const position = () => vertical ? -v.scrollLeft : v.scrollTop;
-          const start = position(), frames = [];
-          let updates = 0, reversals = 0, prev = start;
-          const observer = new MutationObserver(() => updates++);
-          observer.observe(document.querySelector('#percent'), {childList:true, subtree:true});
-          const text = document.querySelector('#sutra');
-          play.click();
-          const begin = performance.now();
-          await new Promise((resolve, reject) => {
-            function sample(t) {
-              if (text.style.transform) return reject(new Error('Unexpected second scroll transform'));
-              const at = position();
-              if (at < prev) reversals++;
-              prev = at;
-              frames.push(t);
-              if (t - begin < 3000) requestAnimationFrame(sample);
-              else resolve();
-            }
-            requestAnimationFrame(sample);
-          });
-          play.click();
-          observer.disconnect();
-          const gaps = frames.slice(1).map((t,i) => t-frames[i]).sort((a,b)=>a-b);
-          return {frames:frames.length, reversals, updates, moved:position()-start,
-                  p95ms:gaps[Math.floor(gaps.length * .95)]};
-        }""", vertical)
-        print('  vertical' if vertical else '  horizontal', result, flush=True)
-        assert result['moved'] > 40 and result['reversals'] == 0
-        assert result['updates'] < 10, "percent label repainted repeatedly"
-        check_notes(view)
+            assert check_notes(view) == dimensions, (vertical, size, jump, 'paragraph reflow')
+        result = view.evaluate(SAMPLE, vertical)
+        print('  vertical' if vertical else '  horizontal', size, result, flush=True)
+        results.append(result)
+        assert check_notes(view) == dimensions, (vertical, size, 'playback reflow')
         expect(page.locator('#play')).to_have_attribute('aria-pressed','false')
+    for result in results:
+        assert result['moved'] > 40 and result['loaded'] > 0, result
+        assert result['updates'] < 10, "percent label repainted repeatedly"
+        for key in ('reversals', 'jumps', 'drift', 'missing', 'reflow'):
+            assert result[key] == 0, result
 
 
 if __name__ == "__main__":

@@ -296,6 +296,8 @@ body.reading, body:has(dialog[open]) { overflow: hidden; }
   right: 1.31em; margin-top: calc(var(--zy-offset) - .22em);
   width: .28em; height: .28em; border-radius: 50%;
 }
+/* Keep changes to the positioned annotations in their own paragraph. */
+.annotated #sutra [data-part] { isolation: isolate; }
 #sutra [data-part]:not(.noted) .han { position: static; }
 #sutra [data-part]:not(.noted) .han::before,
 #sutra [data-part]:not(.noted) .han::after { content: none; }
@@ -380,9 +382,9 @@ input#progress { --diameter: 12px; }
   vertical-align: middle;
   padding-block: .08em;
 }
-/* WebKit underestimates the height of a vertical inline-block containing
-   horizontal annotations. Keep the punctuation and the glyph in one column. */
-.vertical .punct { display: inline-flex; align-items: center; vertical-align: middle; line-height: 1; letter-spacing: 0; }
+/* In vertical text WebKit can reuse a flex item's old height after a font
+   size change. Grid keeps punctuation with its glyph as notes load. */
+.vertical .punct { display: inline-grid; grid-auto-flow: column; align-items: center; vertical-align: middle; line-height: 1; letter-spacing: 0; }
 mark { color: inherit; background: #d9a03f60; border-radius: 4px; }
 
 #sheet {
