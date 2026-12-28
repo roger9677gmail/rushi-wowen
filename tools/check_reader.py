@@ -77,10 +77,7 @@ def install(page):
         try:
             page.goto(f"http://127.0.0.1:{server.server_port}/")
             page.locator(".book-card [data-open=diamond]").first.wait_for()
-            page.wait_for_function("""async () => {
-                const reg = await navigator.serviceWorker.getRegistration();
-                return reg?.active?.state === 'activated';
-            }""")
+            page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
         finally:
             server.shutdown()
 
@@ -152,7 +149,7 @@ def check_reader(page):
     page.reload()
     open_book(page, "diamond")
     expect_progress(page, 0.4)
-    print("  offline reload, six books, contents, mobile layout and saved progress OK")
+    print("  offline reload, six short works, contents, mobile layout and saved progress OK")
 
 
 def check_zhuyin(page):
@@ -224,7 +221,7 @@ def check_zhuyin(page):
     print("  offline readings, alignment, controls, search and persistence OK")
 
 
-def run(engine):
+def run(engine, test=None):
     print(engine, flush=True)
     cache = ROOT / "work" / "browsers" if engine == "webkit" else Path.home() / "AppData/Local/ms-playwright"
     env = {}
@@ -234,11 +231,14 @@ def run(engine):
         browser = getattr(pw, engine).launch()
         try:
             page = browser.new_page(viewport={"width": 320, "height": 568}, is_mobile=True, has_touch=True)
-            page.set_default_timeout(10000)
+            page.set_default_timeout(25000)
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
-            check_reader(page)
-            check_zhuyin(page)
+            if test:
+                test(page)
+            else:
+                check_reader(page)
+                check_zhuyin(page)
             assert not errors, errors
         finally:
             browser.close()

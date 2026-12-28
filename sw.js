@@ -1,15 +1,18 @@
 'use strict';
 
 const prefix = 'rushi-wowen-';
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const version = prefix + APP_VERSION;
 const files = [
   './', './index.html', './style.css', './app.js', './manifest.webmanifest',
   './data/four.js', './data/zhuyin.js', './data/FOUR-SOURCES.md', './data/pypinyin-LICENSE.txt',
   './data/more.js', './data/MORE-SOURCES.md', './assets/more-covers.webp',
+  './data/canon.js', './data/canon-zhuyin.js', './assets/canon-covers.webp',
+  './data/FAHUA-GOLDEN-SOURCES.md', './data/HUAYAN-SOURCES.md',
   './assets/lotus.svg', './assets/temple.webp', './assets/covers.webp',
   './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png', './assets/iphone.png',
   './assets/sutra.woff2', './assets/extra.woff2',
+  './assets/rare.woff2', './assets/rare-LICENSE.txt',
   './assets/OFL.txt', './assets/extra-OFL.txt'
 ];
 

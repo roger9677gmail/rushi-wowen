@@ -8,7 +8,13 @@
   font-family: Extra;
   src: url("assets/extra.woff2") format("woff2");
   font-display: swap;
-  unicode-range: U+3779,U+5C2B,U+5E00,U+608B,U+6429,U+88D3;
+  unicode-range: U+3538,U+3583,U+3779,U+3C89,U+5483,U+5C2B,U+5E00,U+5E2C,U+608B,U+6429,U+6463,U+6C0E,U+7796,U+77A4,U+7F82,U+8168,U+8355,U+8382,U+88D3,U+8E08,U+913D,U+938B,U+96B7,U+9714,U+9795,U+999A,U+9B00;
+}
+@font-face {
+  font-family: Extra;
+  src: url("assets/rare.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+27090;
 }
 :root {
   --paper: #faf7f0;
@@ -200,6 +206,9 @@ h2 { font-weight: 700; font-size: 26px; letter-spacing: .07em; }
 .cover.lotus { background-position: 100% 100%; }
 .cover.samantabhadra,.cover.ksitigarbha { background-image: url("assets/more-covers.webp"); background-size: 200% 100%; }
 .cover.ksitigarbha { background-position: 100% 0; }
+.cover.fahua,.cover.huayan,.cover.golden { background-image: url("assets/canon-covers.webp"); background-size: 300% 100%; }
+.cover.huayan { background-position: 50% 0; }
+.cover.golden { background-position: 100% 0; }
 .cover.personal { background: #655270; color: #eec981; outline: 1px solid; outline-offset: -5px; }
 .cover.personal svg { width: 50%; height: 50%; stroke-width: 1; }
 .details { min-width: 0; display: block; }
@@ -320,6 +329,50 @@ input#progress { --diameter: 12px; }
 #leave-focus,.focus .reading-head,.focus .controls { display: none; }
 .focus #leave-focus { position: absolute; display: inline-flex; top: calc(6px + var(--safe-top)); right: 8px; opacity: .72; background: var(--surface); font-size: 14px; box-shadow: 0 1px 10px #0001; }
 .focus #viewport::after { content: ""; display: block; height: var(--extra-space,0px); }
+/* Vertical lines run top to bottom. The viewport advances toward the left. */
+.vertical #viewport {
+  writing-mode: vertical-rl;
+  -webkit-writing-mode: vertical-rl;
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto hidden;
+}
+#reader.vertical #sutra {
+  max-width: none;
+  height: 100%;
+  margin: 0;
+  padding: 22px clamp(20px,5vw,62px) 22px 35vw;
+  text-orientation: mixed;
+}
+#reader.vertical #sutra header { margin: 0 0 0 1.15em; }
+#reader.vertical #sutra header div { margin: 0 .7em 0 0; }
+#reader.vertical #sutra h2 { margin: 0 1.25em 0 .65em; }
+.vertical #sutra p { margin: 0 0 0 .8em; }
+.vertical.annotated #sutra :is(h1,h2,p,header div) { line-height: max(2.05, var(--spacing)); }
+.vertical #end {
+  writing-mode: horizontal-tb;
+  height: 100%; width: 124px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
+.vertical #end img { margin-top: 0; }
+.vertical.focus #viewport::after { display: none; }
+.vertical #progress { direction: rtl; }
+.vertical #progress::-webkit-slider-runnable-track {
+  background: linear-gradient(to left, var(--red) var(--fill), var(--line) var(--fill));
+}
+.sample-vertical { display: inline-flex; flex-direction: row-reverse; align-items: center; gap: .4em; vertical-align: middle; }
+.sample-vertical > span { writing-mode: vertical-rl; line-height: 1.1; }
+.vertical .han,.sample-vertical .han {
+  flex: none;
+  writing-mode: horizontal-tb;
+  -webkit-writing-mode: horizontal-tb;
+  vertical-align: middle;
+  padding-block: .08em;
+}
+/* WebKit underestimates the height of a vertical inline-block containing
+   horizontal annotations. Keep the punctuation and the glyph in one column. */
+.vertical .punct { display: inline-flex; align-items: center; vertical-align: middle; line-height: 1; letter-spacing: 0; }
 mark { color: inherit; background: #d9a03f60; border-radius: 4px; }
 
 #sheet {
@@ -341,6 +394,12 @@ mark { color: inherit; background: #d9a03f60; border-radius: 4px; }
 #panel { padding: 20px 24px 26px; overflow: auto; overscroll-behavior: contain; }
 #panel h3 { font-size: 15px; font-weight: 500; margin-bottom: 10px; }
 #panel h3.volume { color: var(--red); font-family: var(--serif); letter-spacing: .18em; margin: 22px 0 2px; }
+.volume-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; position: sticky; top: -20px; margin: -20px 0 0; padding: 14px 0; background: var(--surface); border-bottom: 1px solid var(--line); z-index: 1; }
+.volume-nav button { color: var(--red); font-size: 15px; min-height: 44px; }
+.volume-nav button:disabled { color: var(--muted); opacity: .5; }
+#volume-select { min-width: 0; max-width: 55%; height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+#panel [data-part-link] { scroll-margin-top: 80px; gap: 10px; }
+#panel [data-part-link] svg { flex-shrink: 0; }
 .app-update { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 #app-version { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 #check-updates { color: var(--red); font-weight: 600; background: var(--soft); border-radius: 12px; min-height: 44px; padding: 0 15px; font-size: 15px; }

@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -51,28 +51,51 @@ function notify(message) {
   toastTimer = setTimeout(() => note.hidden = true, 2200);
 }
 
-const defaults = { size: 26, speed: 10, spacing: 1.95, scheme: 'paper', font: 'serif', awake: true, continuous: false, zhuyin: false };
+const defaults = { size: 26, speed: 10, spacing: 1.95, scheme: 'paper', font: 'serif', direction: 'horizontal', awake: true, continuous: false, zhuyin: false };
 const prefs = { ...defaults, ...read('settings') };
 const visits = read('history') || {};
 const favorites = new Set(read('stars') || []);
 let personal = read('books') || [];
 const singles = window.MORE || [];
-const builtin = [...window.FOUR, ...singles];
+const longBooks = window.CANON || [];
+// Keep only one volume's ruby spans in the DOM. Global section numbers remain
+// stable for search, the table of contents and stored progress.
+for (const book of longBooks) {
+  book.volumes = [];
+  book.words = 0;
+  book.sections.forEach((section, index) => {
+    let volume = book.volumes[book.volumes.length - 1];
+    if (!volume || volume.name !== section.volume) {
+      volume = { name: section.volume, first: index, start: book.words, words: 0, number: book.volumes.length };
+      book.volumes.push(volume);
+    }
+    volume.end = index + 1;
+    volume.words += section.words;
+    book.words += section.words;
+    section.volumeIndex = volume.number;
+  });
+}
+const builtin = [...window.FOUR, ...singles, ...longBooks];
 const catalog = () => [...builtin, ...personal];
-const collectionOf = b => b.custom ? '自訂經文' : FOUR.includes(b) ? '四合經' : '單行經典';
+const collectionOf = b => b.custom ? '自訂經文' : b.volumes ? '長篇經典' : FOUR.includes(b) ? '四合經' : '單行經典';
 const findBook = id => catalog().find(b => b.id === id);
 const bodyOf = b => b.sections.flatMap(s => s.paragraphs).join('\n');
-const sizeOf = b => (bodyOf(b).match(/[\p{L}\p{N}]/gu) || []).length;
+const sizeOf = b => b.words || (bodyOf(b).match(/[\p{L}\p{N}]/gu) || []).length;
 const shortTitles = { lotus: '觀世音菩薩普門品', samantabhadra: '普賢行願品' };
-const translators = { medicine: '唐・玄奘 譯', samantabhadra: '唐・般若 譯', ksitigarbha: '唐・實叉難陀 譯' };
+const translators = { medicine: '唐・玄奘 譯', samantabhadra: '唐・般若 譯', ksitigarbha: '唐・實叉難陀 譯',
+  huayan: '唐・實叉難陀 譯', golden: '北涼・曇無讖 譯' };
 const nameOf = b => shortTitles[b.id] || b.title;
 const preface = b => b.custom ? '自訂經文' : translators[b.id] || '姚秦・鳩摩羅什 譯';
 const historyBooks = () => catalog().filter(b => visits[b.id]).sort((a,b) => visits[b.id].time - visits[a.id].time);
 const modal = $('#sheet'), panel = $('#panel'), viewer = $('#viewport'), reader = $('#reader');
 let tab = 'library', current = null, homeY = 0;
+let vertical = false;
 
 function applySettings() {
   const root = document.documentElement;
+  vertical = prefs.direction === 'vertical';
+  reader.classList.toggle('vertical', vertical);
+  $('#viewport').setAttribute('aria-label', vertical ? '直書經文，由右至左，點一下切換自動捲動' : '經文，點一下切換自動捲動');
   root.dataset.scheme = prefs.scheme;
   root.dataset.font = prefs.font;
   root.style.setProperty('--size', prefs.size + 'px');
@@ -104,15 +127,17 @@ function renderCard(b) {
   const visit = visits[b.id];
   const progress = visit?.percent || 0;
   const date = tab === 'history' ? new Date(visit.time).toLocaleDateString('zh-TW') : '';
-  const desc = date || count.toLocaleString('zh-TW') + ' 字';
-  const info = progress ? (progress === 100 ? '已讀畢' : '已讀 ' + progress + '%') : '約 ' + Math.max(1, Math.round(count / 180)) + ' 分鐘';
+  const desc = date || (b.volumes ? b.volumes.length + ' 卷' : count.toLocaleString('zh-TW') + ' 字');
+  const info = progress === 100 ? '已讀畢' : b.volumes && visit ? b.sections[visit.section].volume
+    : progress ? '已讀 ' + progress + '%' : b.volumes ? count.toLocaleString('zh-TW') + ' 字'
+    : '約 ' + Math.max(1, Math.round(count / 180)) + ' 分鐘';
   return `<div class="book-card">
     <button class="open-book" data-open="${b.id}" aria-label="讀誦${text(nameOf(b))}">
       <span class="cover ${b.custom ? 'personal' : b.id}" aria-hidden="true">${b.custom ? icon('scroll') : ''}</span>
       <span class="details">
         <strong>${text(nameOf(b))}</strong>
         <span class="author">${preface(b)}</span>
-        <small>${icon('book')}${desc}<i></i>${icon(progress ? 'history' : 'clock')}${info}</small>
+        <small>${icon('book')}${desc}<i></i>${icon(visit ? 'history' : b.volumes ? 'scroll' : 'clock')}${text(info)}</small>
       </span>
     </button>
     <button class="icon star" data-star="${b.id}" aria-pressed="${favorites.has(b.id)}" aria-label="${text(favoriteLabel(b))}">${icon('star')}</button>
@@ -138,6 +163,7 @@ function renderHome() {
     <button class="primary" data-tab="library">回到經藏</button></div>`;
   $('#shelf').innerHTML = (tab === 'library'
     ? renderHero() + group('四合經', FOUR, true) + (singles.length ? group('單行經典', singles) : '')
+      + (longBooks.length ? group('長篇經典', longBooks) : '')
       + (personal.length ? group('自訂經文', personal) : '')
     : group(title, books) + (books.length ? '' : empty))
     + `<footer><button data-action="about">經文出處</button><i></i><button data-action="install">加入主畫面</button></footer>`;
@@ -157,38 +183,56 @@ function toggleStar(b) {
 let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
 let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
+let readingVolume = null, endOffset = 0;
+// Both layouts use a positive distance from the start. RTL scrollLeft is
+// negative, whereas all other reading controls work in document order.
+const extent = () => vertical ? viewer.clientWidth : viewer.clientHeight;
+const offset = () => vertical ? -viewer.scrollLeft : viewer.scrollTop;
+const seek = value => {
+  if (vertical) viewer.scrollLeft = -value;
+  else viewer.scrollTop = value;
+};
+const positionOf = el => vertical
+  ? $('#sutra').getBoundingClientRect().right - el.getBoundingClientRect().right
+  : el.offsetTop;
 function measure() {
-  maxScroll = Math.max(0, viewer.scrollHeight - viewer.clientHeight);
+  maxScroll = Math.max(0, (vertical ? viewer.scrollWidth : viewer.scrollHeight) - extent());
+  endOffset = positionOf($('#end'));
   // Editorial navigation labels stay out of the recited text and its annotations.
   let heading = null;
   anchors = [...viewer.querySelectorAll('[data-part]')].map((el, index) => {
     const section = Number(el.dataset.part);
     const title = el.tagName === 'H2' ? current.sections[section].title : current.navigation?.[index];
     if (title) heading = index;
-    return { y: el.offsetTop, section, node: el, title, heading };
+    return { y: positionOf(el), section, node: el, title, heading };
   });
   chapters = anchors.filter(a => a.title);
-  const textHeight = $('#end').offsetTop - (anchors[0]?.y || 0);
-  baseSpeed = Math.max(2, Math.min(100, textHeight * 3 / Math.max(1, sizeOf(current))));
+  const length = endOffset - (anchors[0]?.y || 0);
+  baseSpeed = Math.max(2, Math.min(100, length * 3 / Math.max(1, readingVolume?.words || sizeOf(current))));
 }
 function snapshot() {
-  const y = clamp(viewer.scrollTop, 0, maxScroll);
+  const y = clamp(offset(), 0, maxScroll);
   while (readingIndex > 0 && anchors[readingIndex].y > y + 8) readingIndex--;
   while (readingIndex + 1 < anchors.length && anchors[readingIndex + 1].y <= y + 8) readingIndex++;
   const anchor = anchors[readingIndex];
-  const height = (anchors[readingIndex + 1]?.y || $('#end').offsetTop) - anchor.y;
-  const pct = maxScroll ? (y >= maxScroll - 1 ? 100 : Math.min(99, Math.round(y / maxScroll * 100))) : 0;
+  const height = (anchors[readingIndex + 1]?.y || endOffset) - anchor.y;
+  const fraction = maxScroll ? (y >= maxScroll - 1 ? 1 : y / maxScroll) : 0;
+  const pct = fraction === 1 ? 100 : Math.min(99, Math.round(fraction * 100));
+  const whole = readingVolume
+    ? (readingVolume.start + readingVolume.words * fraction) / current.words : fraction;
   return { index: readingIndex, ratio: (y - anchor.y) / Math.max(1, height), top: y < 1,
-    percent: pct, section: anchor.section, time: Date.now() };
+    percent: whole === 1 ? 100 : Math.min(99, Math.round(whole * 100)),
+    volumePercent: pct, section: anchor.section, time: Date.now() };
 }
 function updatePosition() {
   if (!current || !anchors.length) return;
   const mark = lastSnapshot = snapshot();
-  const title = anchors[anchors[mark.index].heading]?.title || '經文目錄';
+  const heading = anchors[anchors[mark.index].heading]?.title || '經文目錄';
+  const title = readingVolume ? readingVolume.name + ' · ' + heading : heading;
   if ($('#chapter-name').textContent !== title) $('#chapter-name').textContent = title;
-  $('#percent').textContent = mark.percent + '%';
-  $('#progress').value = maxScroll ? Math.round(viewer.scrollTop / maxScroll * 1000) : 0;
-  $('#progress').setAttribute('aria-valuetext', mark.percent + '%');
+  $('#percent').textContent = mark.volumePercent + '%';
+  $('#progress').value = maxScroll ? Math.round(offset() / maxScroll * 1000) : 0;
+  $('#progress').setAttribute('aria-valuetext', (readingVolume ? readingVolume.name + ' ' : '') + mark.volumePercent + '%');
   paintRange($('#progress'));
   if (mark.time - savedAt > 1800) saveProgress();
   else if (!saveTimer) saveTimer = setTimeout(saveProgress, 1850);
@@ -204,16 +248,17 @@ function saveProgress() {
 function jump(y) {
   $('#sutra').style.transform = '';
   pos = clamp(y, 0, maxScroll);
-  viewer.scrollTop = pos;
+  seek(pos);
   updatePosition();
 }
 function restore(mark) {
   const anchor = anchors[mark?.index];
   if (!anchor || mark.top) return jump(0);
-  const height = (anchors[mark.index + 1]?.y || $('#end').offsetTop) - anchor.y;
+  const height = (anchors[mark.index + 1]?.y || endOffset) - anchor.y;
   const target = anchor.y + mark.ratio * height;
   // Taller viewports can expose the end without the reader having reached it.
-  if (mark.percent === 100 || target >= maxScroll - 1) jump(maxScroll * mark.percent / 100);
+  const percent = mark.volumePercent ?? mark.percent;
+  if (percent === 100 || target >= maxScroll - 1) jump(maxScroll * percent / 100);
   else jump(target);
 }
 function reflow(mark = lastSnapshot) {
@@ -234,12 +279,12 @@ function rubyMarkup(ch, sound) {
   return `<span class="han">${ch}<span aria-hidden="true" data-zy="${letters}" data-tone="${tone}"></span></span>`;
 }
 function formatLine(line, readings, highlight) {
-  const sounds = readings && readings.split(' ');
+  const sounds = readings && (Array.isArray(readings) ? readings : readings.split(' '));
   let index = 0;
   function segment(value) {
     if (!sounds) return text(value);
     // Bind the opening and closing punctuation to the neighboring character.
-    return text(value).replace(/([「『《]*)([\u3400-\u9fff])([，、。！？；：」』》]*)/g,
+    return text(value).replace(/([「『《]*)([\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{323af}])([，、。！？；：」』》]*)/gu,
       (_, before, ch, after) => {
         const unit = rubyMarkup(ch, sounds[index++]);
         return before || after ? `<span class="punct">${before}${unit}${after}</span>` : unit;
@@ -253,28 +298,41 @@ function formatLine(line, readings, highlight) {
 let searchHit = null;
 function drawPassage() {
   const book = current;
-  const readings = !book.custom && window.ZHUYIN?.[book.id];
+  const indexed = window.CANON_ZY?.[book.id];
+  const readings = !book.custom && (indexed || window.ZHUYIN?.[book.id]);
   const enabled = Boolean(readings && prefs.zhuyin);
   const button = $('#toggle-zhuyin');
   button.hidden = !readings;
   button.setAttribute('aria-pressed', enabled);
   button.setAttribute('aria-label', enabled ? '隱藏注音' : '顯示注音');
   reader.classList.toggle('annotated', enabled);
-  let line = 0, paragraph = 0;
-  const format = (value, hit) => formatLine(value, enabled && readings[line++], hit);
-  const header = `<header><h1>${format(book.title)}</h1><div>${format(book.author)}</div></header>`;
-  const content = book.sections.map((section, index) =>
-    (section.title ? `<h2 data-part="${index}">${format(section.title)}</h2>` : '') +
-    section.paragraphs.map(p => {
-      const hit = paragraph++ === searchHit?.index ? searchHit.query : null;
-      return `<p data-part="${index}">${format(p, hit)}</p>`;
-    }).join('')
-  ).join('');
+  let line = 0;
+  function format(value, code, hit) {
+    const sounds = enabled && (indexed
+      ? Array.from(code, c => window.CANON_ZY.syllables[c.charCodeAt(0) - 0xe000])
+      : readings[line++]);
+    return formatLine(value, sounds, hit);
+  }
+  const first = readingVolume?.first || 0;
+  const volumeTitle = readingVolume
+    ? `<div>${format(readingVolume.name, indexed?.sections[first][0])}</div>` : '';
+  const header = `<header><h1>${format(book.title, indexed?.title)}</h1>${volumeTitle}<div>${format(book.author, indexed?.author)}</div></header>`;
+  const content = book.sections.slice(first, readingVolume?.end).map((section, localIndex) => {
+    const index = first + localIndex;
+    const codes = indexed?.sections[index];
+    const title = section.title ? `<h2 data-part="${index}">${format(section.title, codes?.[1])}</h2>` : '';
+    return title + section.paragraphs.map((p, i) => {
+      const hit = index === searchHit?.section && i === searchHit.index ? searchHit.query : null;
+      return `<p data-part="${index}">${format(p, codes?.[i + 2], hit)}</p>`;
+    }).join('');
+  }).join('');
   const list = catalog(), next = list[list.indexOf(book) + 1];
+  const following = readingVolume && book.volumes[readingVolume.number + 1];
   $('#sutra').innerHTML = header + content + `
     <div id="end"><img src="assets/lotus.svg" alt="">
-      <button data-anchor="0">回到經首</button>
-      ${next ? `<button data-open="${next.id}">下一部 ${icon('arrow')}</button>` : ''}
+      <button data-anchor="0">${readingVolume ? '回到卷首' : '回到經首'}</button>
+      ${following ? `<button data-part-link="${following.first}">下一卷 ${icon('arrow')}</button>`
+        : next ? `<button data-open="${next.id}">下一部 ${icon('arrow')}</button>` : ''}
     </div>`;
 }
 function openBook(book, auto = false, result = null, restart = false) {
@@ -287,8 +345,11 @@ function openBook(book, auto = false, result = null, restart = false) {
     stop();
     history.replaceState(history.state, '', '#read/' + book.id);
   }
-  const mark = restart ? null : visits[book.id];
+  const saved = visits[book.id];
+  const mark = restart || result || saved?.percent === 100 ? null : saved;
   current = book;
+  const section = book.sections[result?.section ?? mark?.section ?? 0];
+  readingVolume = book.volumes?.[section?.volumeIndex || 0] || null;
   $('#notice').hidden = true;
   $('#home').hidden = true;
   reader.hidden = false;
@@ -302,8 +363,10 @@ function openBook(book, auto = false, result = null, restart = false) {
   readingIndex = savedAt = 0;
   measure();
   const hit = result && $('#sutra mark');
-  if (hit) jump(hit.offsetTop - viewer.clientHeight * .25);
-  else restore(mark?.percent === 100 ? null : mark);
+  if (hit) jump(positionOf(hit) - extent() * .25);
+  else if (result && result.section !== (readingVolume?.first || 0)) {
+    jump(anchors.find(a => a.section === result.section)?.y || 0);
+  } else restore(mark);
   paintSpeed();
   showPlay();
   viewer.focus({preventScroll:true});
@@ -312,8 +375,11 @@ function openBook(book, auto = false, result = null, restart = false) {
 function leaveReader() {
   stop();
   current = null;
+  readingVolume = null;
   lastSnapshot = null;
   anchors = [];
+  chapters = [];
+  $('#sutra').replaceChildren();
   document.body.classList.remove('reading');
   reader.classList.remove('focus');
   reader.hidden = true;
@@ -368,16 +434,21 @@ function advance(now) {
   const dt = clamp(now - then, 0, 80);
   then = now;
   pos = Math.min(maxScroll, pos + dt * baseSpeed * prefs.speed / 10000);
-  viewer.scrollTop = pos;
-  // Compensate for browsers that round scrollTop to whole device pixels.
-  const residual = viewer.scrollTop - pos;
-  $('#sutra').style.transform = 'translateY(' + clamp(residual, -1, 1) + 'px)';
+  seek(pos);
+  // Compensate for browsers that round scroll positions to whole pixels.
+  const residual = clamp(offset() - pos, -1, 1);
+  $('#sutra').style.transform = vertical ? `translateX(${-residual}px)` : `translateY(${residual}px)`;
   if (pos < maxScroll) {
     frame = requestAnimationFrame(advance);
     return;
   }
   stop();
   updatePosition();
+  const following = readingVolume && current.volumes[readingVolume.number + 1];
+  if (following) {
+    openBook(current, true, {section: following.first});
+    return;
+  }
   const list = catalog(), next = list[list.indexOf(current) + 1];
   if (prefs.continuous && next && collectionOf(current) === collectionOf(next)) {
     openBook(next, true, null, true);
@@ -389,8 +460,8 @@ function advance(now) {
 function start() {
   if (!current || playing) return;
   if (maxScroll < 1) return notify('已顯示全文');
-  if (viewer.scrollTop >= maxScroll - 1) jump(0);
-  pos = Math.max(0, viewer.scrollTop);
+  if (offset() >= maxScroll - 1) jump(0);
+  pos = Math.max(0, offset());
   playing = true;
   showPlay();
   wake();
@@ -399,15 +470,23 @@ function start() {
 }
 function toggleFocus() {
   const mark = snapshot();
-  const previousHeight = viewer.clientHeight;
+  const previousHeight = extent();
   const active = reader.classList.toggle('focus');
   // Keeping the scroll range unchanged avoids skipping the final lines.
-  viewer.style.setProperty('--extra-space', Math.max(0, viewer.clientHeight - previousHeight) + 'px');
+  viewer.style.setProperty('--extra-space', Math.max(0, extent() - previousHeight) + 'px');
   reflow(mark);
   if (active) notify('輕點經文可暫停或繼續');
 }
 viewer.addEventListener('scroll', updatePosition, {passive:true});
-viewer.addEventListener('wheel', () => { if (playing) stop(); }, {passive:true});
+viewer.addEventListener('wheel', event => {
+  if (event.ctrlKey) return;
+  if (playing) stop();
+  if (vertical && !event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? prefs.size : event.deltaMode === 2 ? extent() : 1;
+    seek(offset() + event.deltaY * unit);
+  }
+}, {passive:false});
 let press = null;
 viewer.addEventListener('pointerdown', e => {
   press = { x: e.clientX, y: e.clientY, time: Date.now(), paused: playing };
@@ -454,6 +533,7 @@ function settings() {
       <button id="check-updates" data-action="update" aria-describedby="update-status">${icon('update')}<span>檢查更新</span></button>
       <p id="update-status" role="status" aria-live="polite"></p>
     </div>
+    <h3>書寫方向</h3>${choices('direction', [['horizontal','橫書'], ['vertical','直書（右起）']])}
     <div class="sample">${sampleText()}</div>
     ${check('zhuyin','顯示注音（內建經文）')}
     <label class="size-label">字級<input id="size" type="range" min="18" max="48" step="1" value="${prefs.size}"><output>${prefs.size}</output></label>
@@ -481,6 +561,7 @@ function settings() {
   });
 }
 function sampleText() {
+  if (vertical) return `<span class="sample-vertical"><span>${formatLine('如是', prefs.zhuyin && 'ㄖㄨˊ ㄕˋ')}</span><span>${formatLine('我聞', prefs.zhuyin && 'ㄨㄛˇ ㄨㄣˊ')}</span></span>`;
   return formatLine('如是我聞', prefs.zhuyin && 'ㄖㄨˊ ㄕˋ ㄨㄛˇ ㄨㄣˊ');
 }
 function changePrefs() {
@@ -491,7 +572,29 @@ function changePrefs() {
   if (current && !current.custom && reader.classList.contains('annotated') !== prefs.zhuyin) drawPassage();
   reflow(mark);
 }
+function volumeContents() {
+  const volumes = current.volumes;
+  const n = readingVolume.number;
+  const step = (volume, label) => `<button ${volume ? 'data-part-link="' + volume.first + '"' : 'disabled'}>${label}</button>`;
+  const options = volumes.map(v =>
+    `<option value="${v.first}" ${v === readingVolume ? 'selected' : ''}>${text(v.name)} ／ ${volumes.length} 卷</option>`
+  ).join('');
+  const links = current.sections.map((s, i) => {
+    const heading = volumes[s.volumeIndex].first === i ? `<h3 class="volume">${text(s.volume)}</h3>` : '';
+    const active = lastSnapshot.section === i;
+    return heading + `<button class="row-link ${active ? 'active' : ''}" data-part-link="${i}"
+      ${active ? 'aria-current="location"' : ''}>${text(s.title)}${icon('right')}</button>`;
+  }).join('');
+  sheet('經文目錄', `<div class="volume-nav">
+    ${step(volumes[n-1], '上一卷')}
+    <select id="volume-select" aria-label="跳至卷次">${options}</select>
+    ${step(volumes[n+1], '下一卷')}
+  </div><button class="row-link" data-part-link="0">${icon('book')}回到經首</button>${links}`);
+  $('#volume-select').onchange = e => openBook(current, false, { section: Number(e.target.value) });
+  if (n || lastSnapshot.section) $('.active', panel)?.scrollIntoView({block:'center'});
+}
 function contents() {
+  if (readingVolume) return volumeContents();
   const many = chapters.length > 1;
   const items = many ? chapters : anchors.filter(a => a.node.tagName === 'P');
   const selected = many ? anchors[anchors[readingIndex].heading] : anchors[readingIndex];
@@ -509,11 +612,12 @@ function contents() {
 function about() {
   sheet('經文出處與版本', `<div class="prose">
     <p>選篇及卷次參照和裕文化<a href="https://iherlu.art/?product=c098" target="_blank" rel="noopener">《四合經》</a>、<a href="https://iherlu.art/?product=c321" target="_blank" rel="noopener">《普賢行願品》</a>與<a href="https://iherlu.art/?product=c021" target="_blank" rel="noopener">《地藏菩薩本願經》</a>。經文採中文維基文庫公開古譯本，未附紙本儀軌及附錄，分段、標點與用字可能有別。</p>
+    <p>長篇經典收錄鳩摩羅什譯《妙法蓮華經》七卷、實叉難陀譯《大方廣佛華嚴經》八十卷及曇無讖譯《金光明經》四卷。詳見<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/FAHUA-GOLDEN-SOURCES.md" target="_blank" rel="noopener">法華經與金光明經校訂說明</a>、<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/HUAYAN-SOURCES.md" target="_blank" rel="noopener">華嚴經校訂說明</a>。</p>
     <p>注音參考<a href="https://a1.wisdomchild.art/books/wzbo/" target="_blank" rel="noopener">和裕公開試閱</a>的右側直排與可見字音，其他段落依國語及佛經讀誦資料整理。未能逐字核對全書，佛名、咒語及多音字可能因版本或傳承而異。</p>
     <p>以下連結可查看經文底本與貢獻者。</p>
     ${builtin.map(b => `<a class="row-link" target="_blank" rel="noopener" href="${b.url}">${text(b.title)}${icon('arrow')}</a>`).join('')}
     <p>經文經分段、移除註記與少數校字，依 <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a> 分享。整理及校訂說明見<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/FOUR-SOURCES.md" target="_blank" rel="noopener">《四合經》</a>及<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/MORE-SOURCES.md" target="_blank" rel="noopener">單行經典</a>。</p>
-    <p>本機字型為 Noto Serif TC 及 Noto Serif CJK TC 子集，依 SIL OFL 1.1 授權。讀誦時間以每分鐘 180 字估算。</p>
+    <p>本機字型為 Noto Serif TC、Noto Serif CJK TC 及花園明朝子集，依 SIL OFL 1.1 授權。讀誦時間以每分鐘 180 字估算。</p>
     <p>你的收藏、進度和新增經文只儲存在目前的裝置與瀏覽器。清除網站資料後無法復原。</p>
   </div>`);
 }
@@ -540,24 +644,36 @@ function install() {
 function search() {
   sheet('搜尋經文', '<input type="search" id="query" placeholder="輸入經名或經文片段" aria-label="搜尋經名或內文" maxlength="100"><div id="results"></div>');
   const input = $('#query');
-  const aliases = { diamond:'金剛經', medicine:'藥師經', amitabha:'彌陀經', lotus:'普門品 法華經',
-    samantabhadra:'華嚴經 十大願王 普賢十願', ksitigarbha:'地藏經 地藏本願經' };
+  const aliases = { diamond:'金剛經', medicine:'藥師經', amitabha:'彌陀經', lotus:'普門品',
+    samantabhadra:'十大願王 普賢十願', ksitigarbha:'地藏經 地藏本願經',
+    fahua:'法華經 妙法蓮華經 大乘妙法蓮華經', huayan:'華嚴經 八十華嚴', golden:'金光明經' };
   input.oninput = () => {
     const q = input.value.trim();
     const results = [];
-    for (const b of catalog()) {
-      const title = text(b.title);
-      if (!q || b.title.includes(q) || aliases[b.id]?.includes(q)) {
-        results.push(`<button class="row-link" data-open="${b.id}">${title}${icon('right')}</button>`);
-      }
-      if (!q) continue;
-      bodyOf(b).split('\n').forEach((p,index) => {
-        if (results.length >= 80 || !p.includes(q)) return;
-        const at = p.indexOf(q);
-        const clip = (at > 12 ? '…' : '') + text(p.slice(Math.max(0,at-12), at)) +
-          '<mark>' + text(q) + '</mark>' + text(p.slice(at+q.length, at+q.length+18)) + (p.length > at+q.length+18 ? '…' : '');
-        results.push(`<button class="row-link result" data-match="${index}" data-open="${b.id}">${text(nameOf(b))}<small>${clip}</small></button>`);
+    const books = catalog();
+    for (const b of books) {
+      if (!q || b.title.includes(q) || aliases[b.id]?.includes(q))
+        results.push(`<button class="row-link" data-open="${b.id}">${text(b.title)}${icon('right')}</button>`);
+    }
+    if (q) {
+      for (const b of books) b.sections.forEach((s, section) => {
+        if (s.title?.includes(q) || s.volume === q) {
+          results.push(`<button class="row-link result" data-section="${section}" data-open="${b.id}">${text(nameOf(b))} ${text(s.volume || '')}<small>${text(s.title)}</small></button>`);
+        }
       });
+      const limit = results.length + 80;
+      outer: for (const b of books) {
+        for (const [section, s] of b.sections.entries()) {
+          for (const [index, p] of s.paragraphs.entries()) {
+            const at = p.indexOf(q);
+            if (at < 0) continue;
+            const clip = (at > 12 ? '…' : '') + text(p.slice(Math.max(0,at-12), at)) +
+              '<mark>' + text(q) + '</mark>' + text(p.slice(at+q.length, at+q.length+18)) + (p.length > at+q.length+18 ? '…' : '');
+            results.push(`<button class="row-link result" data-section="${section}" data-match="${index}" data-open="${b.id}">${text(nameOf(b))} ${text(s.volume || '')}<small>${clip}</small></button>`);
+            if (results.length >= limit) break outer;
+          }
+        }
+      }
     }
     $('#results').innerHTML = results.join('') || '<p class="hint">找不到相符的經文，請試試更短的字詞。</p>';
   };
@@ -759,11 +875,13 @@ document.addEventListener('click', e => {
     renderHome();
     window.scrollTo(0,0);
   } else if (d.open) {
-    const result = d.match == null ? null : { index: Number(d.match), query: $('#query').value.trim() };
+    const result = d.section == null ? null : { section: Number(d.section),
+      index: Number(d.match), query: $('#query').value.trim() };
     openBook(findBook(d.open), false, result);
   } else if (d.start) openBook(findBook(d.start), true);
   else if (d.star) toggleStar(findBook(d.star));
   else if (d.edit) editBook(findBook(d.edit));
+  else if (d.partLink != null) openBook(current, false, { section: Number(d.partLink) });
   else if (d.anchor != null) {
     modal.close();
     jump(Number(d.anchor));
@@ -785,7 +903,16 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === '+' || e.key === '=') actions.faster();
   if (e.key === '-') actions.slower();
-  if (['ArrowDown','ArrowUp','PageUp','PageDown','Home','End'].includes(e.key) && e.target.tagName !== 'INPUT') stop();
+  if (e.target.tagName !== 'INPUT' && ['ArrowDown','ArrowUp','ArrowRight','ArrowLeft','PageUp','PageDown','Home','End'].includes(e.key)) {
+    stop();
+    if (vertical) {
+      e.preventDefault();
+      const step = prefs.size * prefs.spacing;
+      const delta = {ArrowLeft:step, ArrowDown:step, ArrowRight:-step, ArrowUp:-step,
+        PageDown:extent() - step, PageUp:step - extent(), Home:-maxScroll, End:maxScroll};
+      jump(offset() + delta[e.key]);
+    }
+  }
 });
 
 function route() {

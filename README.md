@@ -23,10 +23,12 @@
 ## 讀誦方式
 
 - 點首頁「開始讀誦」或「繼續讀誦」會自動捲動。點經名可先閱讀，再選「自動捲動」。
+- 在齒輪「閱讀設定」的「書寫方向」選「直書（右起）」，從右上角開始，每欄由上往下讀，依序向左換欄。自動捲動會把左側的下一欄帶入畫面。預設為橫書，切換時會保留讀誦位置並記住選擇。自訂經文也能切換方向。
 - 輕點經文可暫停或繼續，手動滑動會暫停。以滑桿或加減按鈕在 0.2 至 4 倍速間調整。1 倍速按每分鐘約 180 字估算，分段與字級會影響實際速度。
 - 點目錄或進度條旁的篇名可跳至各分或段落。《普賢行願品》可以直接跳至十大願、受持功德或偈頌。《地藏菩薩本願經》分上、中、下三卷，共十三品。點右下的展開圖示進入專注模式，右上可返回。離開 App 或切到背景時會暫停。
 - 閱讀設定可調字體、字級、行距及配色。開啟自動接續可依經集順序讀下一部。保持螢幕常亮須瀏覽器支援，低耗電模式可能會限制此功能。
-- 在六部內建經文的閱讀頁點右上角「注音」即可顯示或隱藏每個字右側的直排注音。也可以在「閱讀設定」裡切換並預覽。初次使用預設關閉，之後會記住選擇，離線同樣可用。自行新增的經文不會自動標音。
+- 「長篇經典」每次只顯示一卷。點目錄可選卷、切換上下卷或直接跳至指定品。自動捲動至卷末會接著讀下一卷。畫面下方的進度條代表本卷，經藏首頁顯示整部經的進度。
+- 在九部內建經文的閱讀頁點右上角「注音」即可顯示或隱藏每個字右側的直排注音。也可以在「閱讀設定」裡切換並預覽。初次使用預設關閉，之後會記住選擇，離線同樣可用。自行新增的經文不會自動標音。
 - 讀誦時由使用者自行出聲，App 不播放人聲。
 - 用「新增經文」貼上內文或匯入 UTF-8 純文字檔。個人新增的經文、收藏、進度及設定僅儲存在目前裝置的瀏覽器中，不會上傳。Safari 與主畫面 App 的儲存空間可能分開，建議先安裝再匯入，並自行保留原稿。
 
@@ -34,9 +36,17 @@
 
 依[和裕文化 C098《四合經》](https://iherlu.art/?product=c098)目錄，收錄《金剛般若波羅蜜經》《藥師琉璃光如來本願功德經》《佛說阿彌陀經》《妙法蓮華經觀世音菩薩普門品第二十五》。另在「單行經典」收錄[《普賢行願品》](https://iherlu.art/?product=c321)與[《地藏菩薩本願經》](https://iherlu.art/?product=c021)。
 
-內容採中文維基文庫古譯本，未收錄紙本儀軌及附錄。右側注音參照和裕公開試閱與其他國語課誦資料整理，未逐字核對和裕全書，文字、分段及讀音可能有所不同。
+「長篇經典」共三部，可用經名、簡稱、品名或經文片段搜尋。
 
-感謝維基文庫貢獻者。經文整理採 CC BY-SA 4.0，底本、校訂及授權詳見[四合經](data/FOUR-SOURCES.md)及[單行經典](data/MORE-SOURCES.md)。內嵌字型取自 [Noto Serif TC](assets/OFL.txt) 及 [Noto Serif CJK TC](assets/extra-OFL.txt)，均採 SIL OFL 1.1。首頁山水與經書圖案為本專案以 OpenAI 圖像工具生成的插畫。
+| 經名 | 譯者 | 卷品 | 和裕書目 |
+| --- | --- | --- | --- |
+| [妙法蓮華經](https://roger9677gmail.github.io/rushi-wowen/#read/fahua) | 鳩摩羅什 | 七卷二十八品 | [C030-1](https://iherlu.art/?product=c030-1-2) |
+| [大方廣佛華嚴經](https://roger9677gmail.github.io/rushi-wowen/#read/huayan) | 實叉難陀 | 八十卷三十九品 | [C014-1](https://iherlu.art/?product=c014-1) |
+| [金光明經](https://roger9677gmail.github.io/rushi-wowen/#read/golden) | 曇無讖 | 四卷十九品 | [C224](https://iherlu.art/?product=c224) |
+
+內容採中文維基文庫古譯本，未收錄紙本儀軌及附錄。右側注音依單字初讀、詞音表及語境規則產生，參照和裕公開試閱與其他國語課誦資料校訂，未逐字核對和裕全書，文字、分段及讀音可能有所不同。詳見[長篇經典注音校讀](tools/canon-notes.md)。
+
+感謝維基文庫貢獻者。經文整理採 CC BY-SA 4.0，底本、校訂及授權詳見[四合經](data/FOUR-SOURCES.md)、[單行經典](data/MORE-SOURCES.md)、[法華經與金光明經](data/FAHUA-GOLDEN-SOURCES.md)及[華嚴經](data/HUAYAN-SOURCES.md)。內嵌字型取自 [Noto Serif TC](assets/OFL.txt)、[Noto Serif CJK TC](assets/extra-OFL.txt) 及 [GlyphWiki 花園明朝 B](assets/rare-LICENSE.txt)，均採 SIL OFL 1.1。首頁山水與經書圖案為本專案以 OpenAI 圖像工具生成的插畫。
 
 介面參考[受持讀誦](https://apps.apple.com/tw/app/id6804532326)的收藏、進度記憶與閱讀設定，為獨立製作的應用。
 
@@ -46,6 +56,9 @@
 
 - 發佈使用 GitHub Pages 的 main 分支根目錄。每次更新內容時，請將 `app.js` 和 `sw.js` 的 `APP_VERSION` 同步升版，並在 `sw.js` 更新離線預載清單。
 - 經文重建方法見[四合經來源](data/FOUR-SOURCES.md)及[單行經典來源](data/MORE-SOURCES.md)。如要重建字型子集，請將 [Noto Serif TC 可變字型](https://github.com/google/fonts/tree/main/ofl/notoseriftc) 存成 `work/NotoSerifTC.ttf`，安裝 `fonttools[woff]` 後執行 `python tools/font.py`。
-- 經文有變動時，請安裝 `pypinyin==0.55.0` 並執行 `python tools/build_zhuyin.py` 重建注音，核對讀音後一併提交 `data/zhuyin.js`。
+- 前六部經文有變動時，請安裝 `pypinyin==0.55.0` 並執行 `python tools/build_zhuyin.py` 重建注音，核對讀音後一併提交 `data/zhuyin.js`。
+- 長篇經典另需 `requests`、`beautifulsoup4`、`lxml`。依序執行 `python tools/build_fahua_golden.py`、`python tools/build_huayan.py`、`python tools/build_canon.py`，生成 `data/canon.js` 與 `data/canon-zhuyin.js`。注音採音節索引，讀誦時只展開當卷。
+- 要更新罕用字，將 [NotoSerifCJKtc-Regular.otf](https://github.com/notofonts/noto-cjk/tree/main/Serif/OTF/TraditionalChinese) 和 [HanaMinB.ttf](https://github.com/googlefonts/chinese/tree/gh-pages/fonts/HanaMin) 放入 `work/`。重建主字型後執行 `python tools/font_supplement.py`，依輸出的碼位更新 `style.css` 的字型範圍。
 - 安裝 Python Playwright 及 Chromium、WebKit，執行 `python tools/check_reader.py --browser both` 以檢查手機版、離線重載、讀誦速度與進度恢復。
+- 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。
 - 執行 `python tools/check_updates.py --browser both` 模擬版本更新、離線和不完整的發佈，確認資料保留及離線可用性。

@@ -74,10 +74,7 @@ def open_settings(page, version):
 
 def start_reading(page, server):
     page.goto(f"http://127.0.0.1:{server.server_port}/")
-    page.wait_for_function("""async () => {
-        const reg = await navigator.serviceWorker.getRegistration();
-        return reg?.active?.state === 'activated' && !!navigator.serviceWorker.controller;
-    }""")
+    page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
     page.locator("[data-action=add]").tap()
     page.locator('#editor input[type=text]').fill("自訂測試")
     page.locator("#editor textarea").fill("南無阿彌陀佛")

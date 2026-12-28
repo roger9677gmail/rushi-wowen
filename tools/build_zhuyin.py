@@ -8,7 +8,7 @@ from pypinyin import Style, pinyin
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'data'
 TOOLS = ROOT / 'tools'
-HAN = re.compile(r'[\u3400-\u9fff]')
+HAN = re.compile(r'[\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af]')
 SYLLABLE = re.compile(r'[ㄅ-ㄩ]{1,3}[ˊˇˋ˙]?')
 
 # Defaults below are specific to the included texts, not a general Chinese glossary.
@@ -84,6 +84,8 @@ def reading(line, chars, phrases):
         for match in re.finditer(pattern, line):
             sound[match.start() + index] = value
     for word, phones in phrases:
+        if word not in line:
+            continue
         for match in re.finditer(re.escape(word), line):
             sound[match.start():match.end()] = phones
     # Preserve ordinals, standalone numbers and reduplication. Apply tone changes
