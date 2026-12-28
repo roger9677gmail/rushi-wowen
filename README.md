@@ -57,8 +57,9 @@
 - 發佈使用 GitHub Pages 的 main 分支根目錄。每次更新內容時，請將 `app.js` 和 `sw.js` 的 `APP_VERSION` 同步升版，並在 `sw.js` 更新離線預載清單。
 - 經文重建方法見[四合經來源](data/FOUR-SOURCES.md)及[單行經典來源](data/MORE-SOURCES.md)。如要重建字型子集，請將 [Noto Serif TC 可變字型](https://github.com/google/fonts/tree/main/ofl/notoseriftc) 存成 `work/NotoSerifTC.ttf`，安裝 `fonttools[woff]` 後執行 `python tools/font.py`。
 - 前六部經文有變動時，請安裝 `pypinyin==0.55.0` 並執行 `python tools/build_zhuyin.py` 重建注音，核對讀音後一併提交 `data/zhuyin.js`。
-- 長篇經典另需 `requests`、`beautifulsoup4`、`lxml`。依序執行 `python tools/build_fahua_golden.py`、`python tools/build_huayan.py`、`python tools/build_canon.py`，生成 `data/canon.js` 與 `data/canon-zhuyin.js`。注音採音節索引，讀誦時只展開當卷。
+- 長篇經典另需 `requests`、`beautifulsoup4`、`lxml`。依序執行 `python tools/build_fahua_golden.py`、`python tools/build_huayan.py`、`python tools/build_canon.py`，生成 `data/canon-index.js`、`data/canon.js` 與 `data/canon-zhuyin.js`。首頁先載入長經目錄，全文和注音由離線快取保存，搜尋時讀取全文，開經時讀入注音資料。畫面只排入當卷內容，並預先顯示相鄰段落的注音。
 - 要更新罕用字，將 [NotoSerifCJKtc-Regular.otf](https://github.com/notofonts/noto-cjk/tree/main/Serif/OTF/TraditionalChinese) 和 [HanaMinB.ttf](https://github.com/googlefonts/chinese/tree/gh-pages/fonts/HanaMin) 放入 `work/`。重建主字型後執行 `python tools/font_supplement.py`，依輸出的碼位更新 `style.css` 的字型範圍。
 - 安裝 Python Playwright 及 Chromium、WebKit，執行 `python tools/check_reader.py --browser both` 以檢查手機版、離線重載、讀誦速度與進度恢復。
 - 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。
+- 執行 `python tools/check_scrolling.py --browser both` 檢查 4 倍速捲動、遠距跳轉和可見段落注音。輸出為測試瀏覽器的動畫回呼間隔，實機流暢度會因裝置和使用情況而異。
 - 執行 `python tools/check_updates.py --browser both` 模擬版本更新、離線和不完整的發佈，確認資料保留及離線可用性。

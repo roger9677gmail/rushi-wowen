@@ -125,7 +125,7 @@ def check_search_and_readings(page, book):
             const chars = Array.from(el.textContent).filter(c => /\p{Unified_Ideograph}/u.test(c));
             const notes = Array.from(el.querySelectorAll('[data-zy]'));
             return notes.length === chars.length && notes.every((n, i) =>
-                n.parentElement.textContent === chars[i] && /^[ㄅ-ㄩ]{1,3}[ˊˇˋ˙]?$/.test(n.dataset.zy + n.dataset.tone));
+                n.textContent === chars[i] && /^[ㄅ-ㄩ]{1,3}[ˊˇˋ˙]?$/.test(n.dataset.zy + n.dataset.tone));
         });
     }"""), book
     toggle.tap()

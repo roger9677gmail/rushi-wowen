@@ -70,6 +70,10 @@ def main():
         }
     assert 0 < len(codes) < 0x1900
     pronunciations["syllables"] = list(codes)
+    # Keep the library and chapter search independent of the large reading files.
+    index = [dict(b, sections=[{k:v for k,v in s.items() if k != "paragraphs"}
+                              for s in b["sections"]]) for b in books]
+    write_js("canon-index.js", "CANON_INDEX", index)
     write_js("canon.js", "CANON", books)
     write_js("canon-zhuyin.js", "CANON_ZY", pronunciations)
     print(len(codes), "syllables")

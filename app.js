@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -57,7 +57,36 @@ const visits = read('history') || {};
 const favorites = new Set(read('stars') || []);
 let personal = read('books') || [];
 const singles = window.MORE || [];
-const longBooks = window.CANON || [];
+const longBooks = window.CANON_INDEX || window.CANON || [];
+// Cache these scripts offline with the app, but parse them only on demand.
+// Classic scripts also work in local file previews.
+const pendingScripts = new Map();
+function loadData(path, key) {
+  if (window[key]) return Promise.resolve(window[key]);
+  if (pendingScripts.has(key)) return pendingScripts.get(key);
+  const request = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = path;
+    script.onload = script.onerror = () => {
+      pendingScripts.delete(key);
+      script.remove();
+      if (window[key]) resolve(window[key]);
+      else reject(new Error('Cannot load ' + path));
+    };
+    document.head.append(script);
+  });
+  pendingScripts.set(key, request);
+  return request;
+}
+async function loadCanonText() {
+  if (longBooks[0]?.sections[0].paragraphs) return;
+  const books = await loadData('data/canon.js', 'CANON');
+  for (const book of longBooks) {
+    const source = books.find(b => b.id === book.id);
+    book.sections.forEach((s, i) => { s.paragraphs = source.sections[i].paragraphs; });
+  }
+}
+let pendingOpen = 0;
 // Keep only one volume's ruby spans in the DOM. Global section numbers remain
 // stable for search, the table of contents and stored progress.
 for (const book of longBooks) {
@@ -80,7 +109,12 @@ const catalog = () => [...builtin, ...personal];
 const collectionOf = b => b.custom ? '自訂經文' : b.volumes ? '長篇經典' : FOUR.includes(b) ? '四合經' : '單行經典';
 const findBook = id => catalog().find(b => b.id === id);
 const bodyOf = b => b.sections.flatMap(s => s.paragraphs).join('\n');
-const sizeOf = b => b.words || (bodyOf(b).match(/[\p{L}\p{N}]/gu) || []).length;
+const wordCounts = new WeakMap();
+function sizeOf(b) {
+  if (b.words) return b.words;
+  if (!wordCounts.has(b)) wordCounts.set(b, (bodyOf(b).match(/[\p{L}\p{N}]/gu) || []).length);
+  return wordCounts.get(b);
+}
 const shortTitles = { lotus: '觀世音菩薩普門品', samantabhadra: '普賢行願品' };
 const translators = { medicine: '唐・玄奘 譯', samantabhadra: '唐・般若 譯', ksitigarbha: '唐・實叉難陀 譯',
   huayan: '唐・實叉難陀 譯', golden: '北涼・曇無讖 譯' };
@@ -183,7 +217,10 @@ function toggleStar(b) {
 let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
 let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
-let readingVolume = null, endOffset = 0;
+let readingVolume = null, endOffset = 0, lastPositionPaint = 0, lastSeek = -1;
+const progressBar = $('#progress'), percentLabel = $('#percent'), chapterLabel = $('#chapter-name');
+const passage = $('#sutra');
+let viewportSize = 0, noteStart = 0, noteEnd = 0, notesAt = -Infinity;
 // Both layouts use a positive distance from the start. RTL scrollLeft is
 // negative, whereas all other reading controls work in document order.
 const extent = () => vertical ? viewer.clientWidth : viewer.clientHeight;
@@ -192,26 +229,47 @@ const seek = value => {
   if (vertical) viewer.scrollLeft = -value;
   else viewer.scrollTop = value;
 };
-const positionOf = el => vertical
-  ? $('#sutra').getBoundingClientRect().right - el.getBoundingClientRect().right
+const positionOf = (el, right) => vertical
+  ? (right ?? passage.getBoundingClientRect().right) - el.getBoundingClientRect().right
   : el.offsetTop;
 function measure() {
-  maxScroll = Math.max(0, (vertical ? viewer.scrollWidth : viewer.scrollHeight) - extent());
-  endOffset = positionOf($('#end'));
+  viewportSize = extent();
+  maxScroll = Math.max(0, (vertical ? viewer.scrollWidth : viewer.scrollHeight) - viewportSize);
+  notesAt = -Infinity;
+  const right = vertical ? passage.getBoundingClientRect().right : 0;
+  endOffset = positionOf($('#end'), right);
   // Editorial navigation labels stay out of the recited text and its annotations.
   let heading = null;
   anchors = [...viewer.querySelectorAll('[data-part]')].map((el, index) => {
     const section = Number(el.dataset.part);
     const title = el.tagName === 'H2' ? current.sections[section].title : current.navigation?.[index];
     if (title) heading = index;
-    return { y: positionOf(el), section, node: el, title, heading };
+    return { y: positionOf(el, right), section, node: el, title, heading };
   });
   chapters = anchors.filter(a => a.title);
   const length = endOffset - (anchors[0]?.y || 0);
   baseSpeed = Math.max(2, Math.min(100, length * 3 / Math.max(1, readingVolume?.words || sizeOf(current))));
 }
-function snapshot() {
-  const y = clamp(offset(), 0, maxScroll);
+// The fixed padding beside each glyph reserves the same space everywhere.
+// Only paint pronunciation marks close to the reader, without changing breaks.
+function showNearbyNotes(distance) {
+  if (!prefs.zhuyin || current.custom || Math.abs(distance - notesAt) < viewportSize / 2) return;
+  notesAt = distance;
+  let first = readingIndex, end = first + 1;
+  const margin = Math.max(viewportSize * 1.5, 600);
+  while (first > 0 && anchors[first].y > distance - margin) first--;
+  while (end < anchors.length && anchors[end].y < distance + viewportSize + margin) end++;
+  for (let i = noteStart; i < noteEnd; i++) {
+    if (i < first || i >= end) anchors[i].node.classList.remove('noted');
+  }
+  for (let i = first; i < end; i++) {
+    if (i < noteStart || i >= noteEnd) anchors[i].node.classList.add('noted');
+  }
+  noteStart = first;
+  noteEnd = end;
+}
+function snapshot(distance = offset()) {
+  const y = clamp(distance, 0, maxScroll);
   while (readingIndex > 0 && anchors[readingIndex].y > y + 8) readingIndex--;
   while (readingIndex + 1 < anchors.length && anchors[readingIndex + 1].y <= y + 8) readingIndex++;
   const anchor = anchors[readingIndex];
@@ -224,30 +282,37 @@ function snapshot() {
     percent: whole === 1 ? 100 : Math.min(99, Math.round(whole * 100)),
     volumePercent: pct, section: anchor.section, time: Date.now() };
 }
-function updatePosition() {
+function updatePosition(distance = offset()) {
   if (!current || !anchors.length) return;
-  const mark = lastSnapshot = snapshot();
+  const mark = lastSnapshot = snapshot(distance);
+  showNearbyNotes(distance);
   const heading = anchors[anchors[mark.index].heading]?.title || '經文目錄';
   const title = readingVolume ? readingVolume.name + ' · ' + heading : heading;
-  if ($('#chapter-name').textContent !== title) $('#chapter-name').textContent = title;
-  $('#percent').textContent = mark.volumePercent + '%';
-  $('#progress').value = maxScroll ? Math.round(offset() / maxScroll * 1000) : 0;
-  $('#progress').setAttribute('aria-valuetext', (readingVolume ? readingVolume.name + ' ' : '') + mark.volumePercent + '%');
-  paintRange($('#progress'));
-  if (mark.time - savedAt > 1800) saveProgress();
-  else if (!saveTimer) saveTimer = setTimeout(saveProgress, 1850);
+  if (chapterLabel.textContent !== title) chapterLabel.textContent = title;
+  const label = mark.volumePercent + '%';
+  const aria = (readingVolume ? readingVolume.name + ' ' : '') + label;
+  if (percentLabel.textContent !== label) percentLabel.textContent = label;
+  if (progressBar.getAttribute('aria-valuetext') !== aria) progressBar.setAttribute('aria-valuetext', aria);
+  const value = maxScroll ? Math.round(distance / maxScroll * 1000) : 0;
+  if (progressBar.valueAsNumber !== value) progressBar.value = value;
+  if (progressBar.dataset.painted !== progressBar.value) {
+    progressBar.dataset.painted = progressBar.value;
+    paintRange(progressBar);
+  }
+  if (mark.time - savedAt > 1800) saveProgress(mark);
+  else if (!playing && !saveTimer) saveTimer = setTimeout(saveProgress, 1850);
 }
-function saveProgress() {
+function saveProgress(position) {
   clearTimeout(saveTimer);
   saveTimer = null;
   if (!current || !anchors.length) return;
-  const mark = visits[current.id] = snapshot();
+  const mark = visits[current.id] = position || snapshot();
   savedAt = mark.time;
   save('history', visits);
 }
 function jump(y) {
-  $('#sutra').style.transform = '';
   pos = clamp(y, 0, maxScroll);
+  lastSeek = -1;
   seek(pos);
   updatePosition();
 }
@@ -276,7 +341,7 @@ function updateStar() {
 function rubyMarkup(ch, sound) {
   const tone = /[ˊˇˋ˙]$/.test(sound) ? sound.slice(-1) : '';
   const letters = tone ? sound.slice(0, -1) : sound;
-  return `<span class="han">${ch}<span aria-hidden="true" data-zy="${letters}" data-tone="${tone}"></span></span>`;
+  return `<span class="han z${letters.length}" data-zy="${letters}" data-tone="${tone}">${ch}</span>`;
 }
 function formatLine(line, readings, highlight) {
   const sounds = readings && (Array.isArray(readings) ? readings : readings.split(' '));
@@ -298,6 +363,7 @@ function formatLine(line, readings, highlight) {
 let searchHit = null;
 function drawPassage() {
   const book = current;
+  noteStart = noteEnd = 0;
   const indexed = window.CANON_ZY?.[book.id];
   const readings = !book.custom && (indexed || window.ZHUYIN?.[book.id]);
   const enabled = Boolean(readings && prefs.zhuyin);
@@ -335,12 +401,31 @@ function drawPassage() {
         : next ? `<button data-open="${next.id}">下一部 ${icon('arrow')}</button>` : ''}
     </div>`;
 }
-function openBook(book, auto = false, result = null, restart = false) {
+async function openBook(book, auto = false, result = null, restart = false) {
   if (!book) return;
+  const request = ++pendingOpen;
+  const fromRoute = initialPage;
+  if (book.volumes && (!book.sections[0].paragraphs || !window.CANON_ZY)) {
+    const timer = setTimeout(() => {
+      if (request === pendingOpen) notify('正在開啟經文…');
+    }, 300);
+    try {
+      await Promise.all([loadCanonText(), loadData('data/canon-zhuyin.js', 'CANON_ZY')]);
+    } catch {
+      if (request === pendingOpen) {
+        if (modal.open) modal.close();
+        notify('無法開啟經文，請確認連線後再試。');
+      }
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (request !== pendingOpen) return;
+  }
   if (modal.open) modal.close();
   if (!current) {
     homeY = window.scrollY;
-    if (!initialPage) history.pushState({reader:true}, '', '#read/' + book.id);
+    if (!fromRoute) history.pushState({reader:true}, '', '#read/' + book.id);
   } else {
     stop();
     history.replaceState(history.state, '', '#read/' + book.id);
@@ -422,7 +507,7 @@ function stop() {
   if (playing) {
     playing = false;
     cancelAnimationFrame(frame);
-    $('#sutra').style.transform = '';
+    updatePosition();
     showPlay();
     lock?.release().catch(() => {});
     lock = null;
@@ -431,19 +516,26 @@ function stop() {
 }
 function advance(now) {
   if (!playing) return;
-  const dt = clamp(now - then, 0, 80);
+  // Keep the fractional distance across frames, but move only the native
+  // scroller. A second transform on the full text can land one frame later.
+  const dt = clamp(now - then, 0, 50);
   then = now;
   pos = Math.min(maxScroll, pos + dt * baseSpeed * prefs.speed / 10000);
-  seek(pos);
-  // Compensate for browsers that round scroll positions to whole pixels.
-  const residual = clamp(offset() - pos, -1, 1);
-  $('#sutra').style.transform = vertical ? `translateX(${-residual}px)` : `translateY(${residual}px)`;
+  const scale = window.devicePixelRatio || 1;
+  const target = Math.round(pos * scale) / scale;
+  if (target !== lastSeek) {
+    seek(target);
+    lastSeek = target;
+  }
+  if (now - lastPositionPaint >= 100) {
+    lastPositionPaint = now;
+    updatePosition(pos);
+  }
   if (pos < maxScroll) {
     frame = requestAnimationFrame(advance);
     return;
   }
   stop();
-  updatePosition();
   const following = readingVolume && current.volumes[readingVolume.number + 1];
   if (following) {
     openBook(current, true, {section: following.first});
@@ -462,6 +554,7 @@ function start() {
   if (maxScroll < 1) return notify('已顯示全文');
   if (offset() >= maxScroll - 1) jump(0);
   pos = Math.max(0, offset());
+  lastSeek = -1;
   playing = true;
   showPlay();
   wake();
@@ -477,7 +570,9 @@ function toggleFocus() {
   reflow(mark);
   if (active) notify('輕點經文可暫停或繼續');
 }
-viewer.addEventListener('scroll', updatePosition, {passive:true});
+viewer.addEventListener('scroll', () => {
+  if (!playing) updatePosition();
+}, {passive:true});
 viewer.addEventListener('wheel', event => {
   if (event.ctrlKey) return;
   if (playing) stop();
@@ -550,27 +645,30 @@ function settings() {
   const size = $('#size');
   paintRange(size);
   size.oninput = () => {
-    prefs.size = +size.value;
-    $('.size-label output').textContent = prefs.size;
+    $('.size-label output').textContent = size.value;
+    $('.sample', panel).style.fontSize = size.value + 'px';
     paintRange(size);
+  };
+  size.onchange = () => {
+    prefs.size = +size.value;
     changePrefs();
   };
   panel.querySelectorAll('[data-check]').forEach(el => el.onchange = () => {
     prefs[el.dataset.check] = el.checked;
-    changePrefs();
+    changePrefs(el.dataset.check === 'zhuyin');
   });
 }
 function sampleText() {
   if (vertical) return `<span class="sample-vertical"><span>${formatLine('如是', prefs.zhuyin && 'ㄖㄨˊ ㄕˋ')}</span><span>${formatLine('我聞', prefs.zhuyin && 'ㄨㄛˇ ㄨㄣˊ')}</span></span>`;
   return formatLine('如是我聞', prefs.zhuyin && 'ㄖㄨˊ ㄕˋ ㄨㄛˇ ㄨㄣˊ');
 }
-function changePrefs() {
-  const mark = current ? snapshot() : null;
+function changePrefs(layout = true) {
+  const mark = current && layout ? snapshot() : null;
   applySettings();
   save('settings', prefs);
   if (modal.open && $('.sample', panel)) $('.sample', panel).innerHTML = sampleText();
   if (current && !current.custom && reader.classList.contains('annotated') !== prefs.zhuyin) drawPassage();
-  reflow(mark);
+  if (layout) reflow(mark);
 }
 function volumeContents() {
   const volumes = current.volumes;
@@ -647,10 +745,24 @@ function search() {
   const aliases = { diamond:'金剛經', medicine:'藥師經', amitabha:'彌陀經', lotus:'普門品',
     samantabhadra:'十大願王 普賢十願', ksitigarbha:'地藏經 地藏本願經',
     fahua:'法華經 妙法蓮華經 大乘妙法蓮華經', huayan:'華嚴經 八十華嚴', golden:'金光明經' };
+  let searching = false;
   input.oninput = () => {
     const q = input.value.trim();
     const results = [];
     const books = catalog();
+    if (q && longBooks.length && !longBooks[0].sections[0].paragraphs) {
+      if (!searching) {
+        searching = true;
+        loadCanonText().then(() => {
+          searching = false;
+          if (modal.open && input.isConnected) input.oninput();
+        }).catch(() => {
+          searching = false;
+          if (modal.open && input.isConnected && $('#search-status'))
+            $('#search-status').textContent = '長篇經典全文尚未載入，請確認連線後重試。';
+        });
+      }
+    }
     for (const b of books) {
       if (!q || b.title.includes(q) || aliases[b.id]?.includes(q))
         results.push(`<button class="row-link" data-open="${b.id}">${text(b.title)}${icon('right')}</button>`);
@@ -664,6 +776,7 @@ function search() {
       const limit = results.length + 80;
       outer: for (const b of books) {
         for (const [section, s] of b.sections.entries()) {
+          if (!s.paragraphs) continue;
           for (const [index, p] of s.paragraphs.entries()) {
             const at = p.indexOf(q);
             if (at < 0) continue;
@@ -675,6 +788,7 @@ function search() {
         }
       }
     }
+    if (q && searching) results.push('<p class="hint" id="search-status">正在搜尋長篇經典…</p>');
     $('#results').innerHTML = results.join('') || '<p class="hint">找不到相符的經文，請試試更短的字詞。</p>';
   };
   input.oninput();
@@ -869,6 +983,7 @@ const actions = {
 document.addEventListener('click', e => {
   const button = e.target.closest('button');
   if (!button) return;
+  pendingOpen++;
   const d = button.dataset;
   if (d.tab) {
     tab = d.tab;
@@ -888,7 +1003,7 @@ document.addEventListener('click', e => {
   } else if (d.key) {
     prefs[d.key] = d.key === 'spacing' ? Number(d.value) : d.value;
     button.parentElement.querySelectorAll('button').forEach(el => el.setAttribute('aria-pressed', el === button));
-    changePrefs();
+    changePrefs(d.key !== 'scheme');
   } else if (d.action) actions[d.action]?.();
 });
 document.addEventListener('keydown', e => {
@@ -916,6 +1031,7 @@ document.addEventListener('keydown', e => {
 });
 
 function route() {
+  pendingOpen++;
   if (modal.open) modal.close();
   const b = findBook(location.hash.replace('#read/', ''));
   if (b && !current) {

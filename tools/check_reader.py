@@ -192,17 +192,23 @@ def check_zhuyin(page):
         assert root.locator("[data-zy]").count() == count
         assert root.evaluate("""(el, [phrase, expected]) => {
           const symbols = Array.from(el.querySelectorAll('[data-zy]'));
-          const text = symbols.map(s => s.parentElement.textContent).join('');
+          const text = symbols.map(s => s.textContent).join('');
           const i = text.indexOf(phrase);
           if (i < 0 || symbols.slice(i, i+phrase.length)
                 .map(s => s.dataset.zy + s.dataset.tone).join(' ') !== expected) return false;
           if (el.scrollWidth > el.clientWidth + 1) return false;
-          return symbols.every(s => {
-            const glyph = s.parentElement.getBoundingClientRect();
-            const note = s.getBoundingClientRect();
-            return note.width > 0 && note.left >= glyph.left + glyph.width * .52
-              && note.right <= glyph.right + 1 && Math.abs(note.y + note.height / 2
-                - glyph.y - glyph.height / 2) < 2;
+          const near = el.querySelectorAll('header [data-zy], .noted [data-zy]');
+          if (!near.length || near.length >= symbols.length) return false;
+          const far = el.querySelector('[data-part]:not(.noted) [data-zy]');
+          if (!far || getComputedStyle(far, '::before').content !== 'none') return false;
+          return Array.from(near).every(s => {
+            const box = s.getBoundingClientRect();
+            const note = getComputedStyle(s, '::before');
+            const width = parseFloat(note.width);
+            const left = box.width - parseFloat(note.right) - width;
+            const center = parseFloat(note.marginTop) + parseFloat(note.lineHeight) * s.dataset.zy.length / 2;
+            return note.content.includes(s.dataset.zy) && width > 0 && left >= box.width * .52
+              && left + width <= box.width + 1 && Math.abs(center) < 2;
           });
         }""", [phrase, expected]), book
         check_contents(page, book)

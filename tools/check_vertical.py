@@ -34,10 +34,12 @@ def check_vertical(page):
     assert root.evaluate("""el => {
         const p = el.querySelector('p'), chars = p.querySelectorAll('.han');
         const a = chars[0].getBoundingClientRect(), b = chars[1].getBoundingClientRect();
-        const note = chars[0].querySelector('[data-zy]').getBoundingClientRect();
+        const note = getComputedStyle(chars[0], '::before');
+        const left = a.right - parseFloat(note.width) - parseFloat(note.right);
         const punctuation = document.createRange();
         punctuation.selectNode(p.querySelector('.punct').lastChild);
-        return Math.abs(a.x - b.x) < 1 && a.bottom <= b.top + 1 && note.x >= a.x + a.width * .5
+        return Math.abs(a.x - b.x) < 1 && a.bottom <= b.top + 1 && left >= a.x + a.width * .5
+            && note.content.includes(chars[0].dataset.zy)
             && punctuation.getBoundingClientRect().bottom <= chars[4].getBoundingClientRect().top + 1;
     }""")
     page.locator("#play").tap()
