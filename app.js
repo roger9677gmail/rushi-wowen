@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.3.3';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -212,8 +212,8 @@ function toggleStar(b) {
   notify(favorites.has(b.id) ? '已加入我的收藏' : '已取消收藏');
 }
 
-// Anchor progress to a paragraph and the fraction already read within it.
-// Pixel coordinates alone would move readers to the wrong verse after resizing.
+// Keep the paragraph fraction for older bookmarks. New bookmarks also pin
+// the first readable character to the top (or right) edge across rewrapping.
 let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
 let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
@@ -221,6 +221,8 @@ let readingVolume = null, endOffset = 0, lastPositionPaint = 0, lastSeek = -1;
 const progressBar = $('#progress'), percentLabel = $('#percent'), chapterLabel = $('#chapter-name');
 const passage = $('#sutra');
 let viewportSize = 0, noteStart = 0, noteEnd = 0, notesAt = -Infinity;
+let measuredWidth = 0, measuredHeight = 0, resizeFrame = 0;
+let textBlock = null, lineMemo = null;
 // Both layouts use a positive distance from the start. RTL scrollLeft is
 // negative, whereas all other reading controls work in document order.
 const extent = () => vertical ? viewer.clientWidth : viewer.clientHeight;
@@ -233,6 +235,11 @@ const positionOf = (el, right) => vertical
   ? (right ?? passage.getBoundingClientRect().right) - el.getBoundingClientRect().right
   : el.offsetTop;
 function measure() {
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = 0;
+  measuredWidth = viewer.clientWidth;
+  measuredHeight = viewer.clientHeight;
+  textBlock = lineMemo = null;
   viewportSize = extent();
   maxScroll = Math.max(0, (vertical ? viewer.scrollWidth : viewer.scrollHeight) - viewportSize);
   notesAt = -Infinity;
@@ -268,7 +275,77 @@ function showNearbyNotes(distance) {
   noteStart = first;
   noteEnd = end;
 }
+// A text offset survives rewrapping and switching between plain text and
+// annotated spans. Index only the current paragraph, never the entire book.
+function blockText(index) {
+  const el = index === -1 ? passage.firstElementChild : anchors[index]?.node;
+  if (!el) return null;
+  if (textBlock?.el === el) return textBlock;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const runs = [], letters = [];
+  let length = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.length) continue;
+    runs.push({node, start:length});
+    // Punctuation can sit outside a vertical column's center, so its
+    // coordinates are not ordered with the Han characters on that line.
+    for (const match of node.data.matchAll(/[\p{L}\p{N}]/gu)) letters.push(length + match.index);
+    length += node.length;
+  }
+  return textBlock = {el, runs, letters, length};
+}
+function glyphLocator(block) {
+  const box = viewer.getBoundingClientRect();
+  const origin = offset() + (vertical ? box.right : -box.top);
+  const range = document.createRange();
+  return char => {
+    let lo = 0, hi = block.runs.length;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (block.runs[mid].start <= char) lo = mid;
+      else hi = mid;
+    }
+    const {node, start} = block.runs[lo];
+    const at = char - start;
+    range.setStart(node, at);
+    range.setEnd(node, at + (node.data.codePointAt(at) > 0xffff ? 2 : 1));
+    const r = range.getBoundingClientRect();
+    return origin + (vertical ? -(r.left + r.right) : r.top + r.bottom) / 2;
+  };
+}
+function visibleCharacter(y) {
+  // No range measurements while the same line is moving past the edge.
+  if (lineMemo && y >= lineMemo.from && y <= lineMemo.to) {
+    return {...lineMemo.pin, gap:lineMemo.pin.gap + lineMemo.from - y};
+  }
+  if (y < 1 || y >= maxScroll - 1) return null;
+  const first = y < anchors[0].y ? -1 : readingIndex;
+  for (let index = first; index < anchors.length; index++) {
+    const block = blockText(index);
+    const letters = block.letters;
+    if (!letters.length) continue;
+    const locate = glyphLocator(block);
+    let lo = 0, hi = letters.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (locate(letters[mid]) < y) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === letters.length) continue;
+    const char = letters[lo];
+    const center = locate(char);
+    const pin = {index, char, gap:center - y};
+    lineMemo = {from:y, to:center, pin};
+    return pin;
+  }
+  return null;
+}
+function sizeChanged() {
+  return measuredWidth !== viewer.clientWidth || measuredHeight !== viewer.clientHeight;
+}
 function snapshot(distance = offset()) {
+  // Safari can clamp the native scroller before it emits the resize event.
+  if (lastSnapshot && sizeChanged()) return lastSnapshot;
   const y = clamp(distance, 0, maxScroll);
   while (readingIndex > 0 && anchors[readingIndex].y > y + 8) readingIndex--;
   while (readingIndex + 1 < anchors.length && anchors[readingIndex + 1].y <= y + 8) readingIndex++;
@@ -278,7 +355,8 @@ function snapshot(distance = offset()) {
   const pct = fraction === 1 ? 100 : Math.min(99, Math.round(fraction * 100));
   const whole = readingVolume
     ? (readingVolume.start + readingVolume.words * fraction) / current.words : fraction;
-  return { index: readingIndex, ratio: (y - anchor.y) / Math.max(1, height), top: y < 1,
+  const pin = visibleCharacter(y);
+  return { index: readingIndex, ratio: (y - anchor.y) / Math.max(1, height), top: y < 1 && !pin, pin,
     percent: whole === 1 ? 100 : Math.min(99, Math.round(whole * 100)),
     volumePercent: pct, section: anchor.section, time: Date.now() };
 }
@@ -310,21 +388,32 @@ function saveProgress(position) {
   savedAt = mark.time;
   save('history', visits);
 }
-function jump(y) {
+function jump(y, pin = null) {
   pos = clamp(y, 0, maxScroll);
   lastSeek = -1;
   seek(pos);
-  updatePosition();
+  // Keep the same character through successive rotations, even if it now
+  // falls in the middle of a wider line or the viewport ends at the footer.
+  const at = offset();
+  pos = at;
+  lineMemo = pin ? {from:at, to:at + pin.gap, pin} : null;
+  updatePosition(at);
 }
 function restore(mark) {
   const anchor = anchors[mark?.index];
   if (!anchor || mark.top) return jump(0);
-  const height = (anchors[mark.index + 1]?.y || endOffset) - anchor.y;
-  const target = anchor.y + mark.ratio * height;
-  // Taller viewports can expose the end without the reader having reached it.
   const percent = mark.volumePercent ?? mark.percent;
-  if (percent === 100 || target >= maxScroll - 1) jump(maxScroll * percent / 100);
-  else jump(target);
+  if (percent === 100) return jump(maxScroll);
+  const pin = mark.pin;
+  const block = pin && blockText(pin.index);
+  const valid = block && Number.isInteger(pin.char) && pin.char >= 0 && pin.char < block.length
+    && Number.isFinite(pin.gap);
+  const height = (anchors[mark.index + 1]?.y || endOffset) - anchor.y;
+  // Leave a pixel for scroll rounding when the character is exactly at the edge.
+  const target = valid ? glyphLocator(block)(pin.char) - Math.max(1, pin.gap) : anchor.y + mark.ratio * height;
+  // A taller viewport may expose the end. Never round a long volume back
+  // to 99% or mark it as finished simply because the screen got bigger.
+  jump(Math.min(target, maxScroll - 2), valid ? pin : null);
 }
 function reflow(mark = lastSnapshot) {
   if (!current) return;
@@ -459,6 +548,9 @@ async function openBook(book, auto = false, result = null, restart = false) {
 }
 function leaveReader() {
   stop();
+  cancelAnimationFrame(resizeFrame);
+  resizeFrame = 0;
+  textBlock = lineMemo = null;
   current = null;
   readingVolume = null;
   lastSnapshot = null;
@@ -516,6 +608,11 @@ function stop() {
 }
 function advance(now) {
   if (!playing) return;
+  if (resizeFrame) {
+    then = now;
+    frame = requestAnimationFrame(advance);
+    return;
+  }
   // Keep the fractional distance across frames, but move only the native
   // scroller. A second transform on the full text can land one frame later.
   const dt = clamp(now - then, 0, 50);
@@ -571,7 +668,7 @@ function toggleFocus() {
   if (active) notify('輕點經文可暫停或繼續');
 }
 viewer.addEventListener('scroll', () => {
-  if (!playing) updatePosition();
+  if (!playing && !resizeFrame && !sizeChanged()) updatePosition();
 }, {passive:true});
 viewer.addEventListener('wheel', event => {
   if (event.ctrlKey) return;
@@ -596,7 +693,19 @@ viewer.addEventListener('click', e => {
 });
 $('#progress').oninput = e => jump(maxScroll * e.target.value / 1000);
 $('#speed').oninput = e => setSpeed(+e.target.value);
-window.addEventListener('resize', () => reflow());
+function queueResize() {
+  if (!current || resizeFrame || !sizeChanged()) return;
+  resizeFrame = requestAnimationFrame(() => {
+    resizeFrame = 0;
+    if (!current || !viewer.clientWidth || !viewer.clientHeight) return;
+    reflow();
+    if (playing) then = performance.now();
+  });
+}
+window.addEventListener('resize', queueResize);
+window.addEventListener('orientationchange', queueResize);
+// The safe-area insets and controls can settle after the window resize.
+new ResizeObserver(queueResize).observe(viewer);
 document.fonts.ready.then(() => reflow());
 document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
 window.addEventListener('pagehide', stop);
