@@ -3,6 +3,7 @@
   'use strict';
   var stage, sheet, lines, syllables, options, callbacks;
   var rows, total, pitch, gutter, across, viewport, travel, rate;
+  var edgePadding = 10;
   var visible, strips, stripRows, painted, cursor, playing, frame, then, lastProgress;
   var transform = 'transform' in doc.documentElement.style ? 'transform' : 'webkitTransform';
   var drag, resizeTimer, resizeFrame, lastTouch, pivot;
@@ -109,7 +110,7 @@
     var row = rows[index], size = row.size;
     var pad = lines[row.line][2] === 'p' ? gutter : Math.round((across - row.width) / 2);
     var ink = options.vertical && options.zhuyin ? size * 1.65 : size;
-    var distance = (index - first) * pitch + Math.round((pitch - ink) / 2) + 10;
+    var distance = (index - first) * pitch + Math.round((pitch - ink) / 2) + edgePadding;
     if (options.vertical) {
       node.style.right = distance + 'px';
       node.style.top = pad + 'px';
@@ -197,7 +198,7 @@
       // While this line is still visible, rotating again must not choose an
       // earlier character just because more text fits on the wider line.
       if (pivot && i === pivot.row) offset = pivot.mark.offset;
-      return { offset: offset, phase: painted / pitch - i };
+      return { offset: offset, phase: painted / pitch - i, size: options.size };
     }
     return null;
   }
@@ -244,10 +245,18 @@
     if (mark && offset > 0 && travel > 2 && mark.offset >= 0 && mark.offset < total &&
         typeof mark.phase === 'number' && isFinite(mark.phase)) {
       var first = rowAt(mark.offset);
-      // At 100% the final sentence may wrap onto more lines. Preserve its
-      // beginning too, without accidentally finishing a still-playing volume.
+      // A partially scrolled column can put its notes beyond the right edge
+      // when its pitch changes. Center the bookmarked column in the first
+      // full slot, keeping the exact character for the next rewrap or reopen.
+      if (options.vertical && options.zhuyin && mark.size !== options.size) {
+        mark = { offset: mark.offset, phase: edgePadding / pitch, size: options.size };
+      }
+      // At 100% the enlarged text may no longer fit on one screen. Keep
+      // the last row visible even if the previous first row cannot fit.
+      var minimum = offset === total ?
+        Math.max(1, (rows.length - Math.floor(viewport / pitch)) * pitch + edgePadding) : 1;
       var limit = offset === total ? travel : Math.floor(travel) - 1;
-      var px = clamp(Math.round((first + mark.phase) * pitch), 1, limit);
+      var px = clamp(Math.round((first + mark.phase) * pitch), minimum, limit);
       pivot = { mark: mark, row: first, px: Math.round(px), at: px * rows.length / travel, logical: value };
       value = pivot.at;
     }
