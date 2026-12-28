@@ -8,7 +8,7 @@
   font-family: Extra;
   src: url("assets/extra.woff2") format("woff2");
   font-display: swap;
-  unicode-range: U+3779,U+5E00,U+6429,U+88D3;
+  unicode-range: U+3779,U+5C2B,U+5E00,U+608B,U+6429,U+88D3;
 }
 :root {
   --paper: #faf7f0;
@@ -198,6 +198,8 @@ h2 { font-weight: 700; font-size: 26px; letter-spacing: .07em; }
 .cover.medicine { background-position: 100% 0; }
 .cover.amitabha { background-position: 0 100%; }
 .cover.lotus { background-position: 100% 100%; }
+.cover.samantabhadra,.cover.ksitigarbha { background-image: url("assets/more-covers.webp"); background-size: 200% 100%; }
+.cover.ksitigarbha { background-position: 100% 0; }
 .cover.personal { background: #655270; color: #eec981; outline: 1px solid; outline-offset: -5px; }
 .cover.personal svg { width: 50%; height: 50%; stroke-width: 1; }
 .details { min-width: 0; display: block; }
@@ -338,6 +340,16 @@ mark { color: inherit; background: #d9a03f60; border-radius: 4px; }
 #modal-title { font-size: 22px; }
 #panel { padding: 20px 24px 26px; overflow: auto; overscroll-behavior: contain; }
 #panel h3 { font-size: 15px; font-weight: 500; margin-bottom: 10px; }
+#panel h3.volume { color: var(--red); font-family: var(--serif); letter-spacing: .18em; margin: 22px 0 2px; }
+.app-update { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+#app-version { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#check-updates { color: var(--red); font-weight: 600; background: var(--soft); border-radius: 12px; min-height: 44px; padding: 0 15px; font-size: 15px; }
+#check-updates svg { width: 18px; height: 18px; }
+#check-updates:disabled { opacity: .75; }
+#check-updates[aria-busy=true] svg { animation: checking 1.25s linear infinite; }
+#update-status { width: 100%; line-height: 1.6; color: var(--red); font-size: 14px; }
+#update-status:empty { display: none; }
+@keyframes checking { to { transform: rotate(360deg); } }
 #panel .sample { font-family: var(--face); text-align: center; padding: 10px 0; font-size: var(--size); line-height: 1.65; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
 .size-label { white-space: nowrap; margin: 10px 0 18px; min-height: 44px; }
 .size-label output { min-width: 1.7em; }
@@ -502,5 +514,6 @@ textarea { display: block; resize: vertical; }
   #play { width: 110px; font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  #check-updates[aria-busy=true] svg { animation: none; }
   * { transition: none !important; }
 }

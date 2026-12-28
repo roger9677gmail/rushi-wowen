@@ -1,15 +1,21 @@
 'use strict';
 
 const prefix = 'rushi-wowen-';
-const version = prefix + '1.1.0';
+const APP_VERSION = '1.2.0';
+const version = prefix + APP_VERSION;
 const files = [
   './', './index.html', './style.css', './app.js', './manifest.webmanifest',
   './data/four.js', './data/zhuyin.js', './data/FOUR-SOURCES.md', './data/pypinyin-LICENSE.txt',
+  './data/more.js', './data/MORE-SOURCES.md', './assets/more-covers.webp',
   './assets/lotus.svg', './assets/temple.webp', './assets/covers.webp',
   './assets/icon-180.png', './assets/icon-192.png', './assets/icon-512.png', './assets/iphone.png',
   './assets/sutra.woff2', './assets/extra.woff2',
   './assets/OFL.txt', './assets/extra-OFL.txt'
 ];
+
+self.addEventListener('message', event => {
+  if (event.data?.type === 'APP_VERSION') event.ports[0]?.postMessage({ version: APP_VERSION });
+});
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

@@ -18,6 +18,8 @@ BOOKS = {
     "medicine": ("藥師琉璃光如來", "信受奉行"),
     "amitabha": ("阿彌陀佛", "作禮而去"),
     "lotus": ("爾時無盡意菩薩", "三藐三菩提心"),
+    "samantabhadra": ("普賢菩薩摩訶薩", "普願沈溺諸眾生", "信受奉行"),
+    "ksitigarbha": ("忉利天宮神通品第一", "囑累人天品第十三", "合掌而退"),
 }
 
 
@@ -83,15 +85,38 @@ def install(page):
             server.shutdown()
 
 
+def check_contents(page, book):
+    if book == "samantabhadra":
+        targets = ["三、廣修供養", "十、普皆迴向", "普賢廣大願王清淨偈"]
+    elif book == "ksitigarbha":
+        targets = ["地獄名號品第五", "校量布施功德緣品第十", "囑累人天品第十三"]
+    else:
+        return
+    for title in targets:
+        page.locator("#chapter-name").tap()
+        if book == "ksitigarbha":
+            assert page.locator("#panel h3.volume").all_text_contents() == ["上卷", "中卷", "下卷"]
+            assert page.locator("#panel [data-anchor]").count() == 14
+        else:
+            assert page.locator("#panel [data-anchor]").count() == 15
+        page.locator("#panel [data-anchor]").filter(has_text=title).tap()
+        assert page.locator("#chapter-name").text_content() == title, title
+    page.locator("#chapter-name").tap()
+    assert page.locator("#panel .active").text_content().strip() == targets[-1]
+    page.locator('#panel [data-anchor="0"]').tap()
+    expect_progress(page, 0)
+
+
 def check_reader(page):
     install(page)
     page.reload()
     assert page.evaluate("!!navigator.serviceWorker.controller"), "offline page uncontrolled"
-    for book in ("medicine", "amitabha", "lotus", "diamond"):
+    for book in ("medicine", "amitabha", "lotus", "samantabhadra", "ksitigarbha", "diamond"):
         page.locator(".book-card [data-open=diamond]").first.wait_for()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "shelf overflow"
         open_book(page, book)
         check_width(page)
+        check_contents(page, book)
         if book == "amitabha":
             page.locator("#progress").fill("990")
             for _ in range(2):
@@ -127,7 +152,7 @@ def check_reader(page):
     page.reload()
     open_book(page, "diamond")
     expect_progress(page, 0.4)
-    print("  offline reload, four books, mobile layout and saved progress OK")
+    print("  offline reload, six books, contents, mobile layout and saved progress OK")
 
 
 def check_zhuyin(page):
@@ -160,6 +185,8 @@ def check_zhuyin(page):
         "medicine": ("薄伽梵", "ㄅㄛˊ ㄑㄧㄝˊ ㄈㄢˋ", 5411),
         "amitabha": ("迦葉", "ㄐㄧㄚ ㄕㄜˋ", 1876),
         "lotus": ("無盡意", "ㄨˊ ㄐㄧㄣˋ ㄧˋ", 2090),
+        "samantabhadra": ("普賢行願", "ㄆㄨˇ ㄒㄧㄢˊ ㄏㄥˋ ㄩㄢˋ", 5502),
+        "ksitigarbha": ("實叉難陀", "ㄕˊ ㄔㄚ ㄋㄢˊ ㄊㄨㄛˊ", 17072),
     }
     for book, (phrase, expected, count) in samples.items():
         if book != "diamond":
@@ -181,6 +208,11 @@ def check_zhuyin(page):
                 - glyph.y - glyph.height / 2) < 2;
           });
         }""", [phrase, expected]), book
+        check_contents(page, book)
+        if book == "ksitigarbha":
+            page.locator("#play").tap()
+            assert speed_sample(page, 1000) > 1
+            page.locator("#play").tap()
         page.locator("[data-action=back]").tap()
         page.locator("#shelf").wait_for()
     page.locator("[data-action=search]").tap()

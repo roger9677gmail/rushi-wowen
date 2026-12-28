@@ -3,6 +3,7 @@
 Sutra Supplement is a subset of Noto Serif CJK TC Regular 2.003,
 renamed and converted to WOFF2 under the SIL Open Font License 1.1.
 Source: https://github.com/notofonts/noto-cjk/tree/main/Serif
+Included code points: U+3779, U+5C2B, U+5E00, U+608B, U+6429, U+88D3
 
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.

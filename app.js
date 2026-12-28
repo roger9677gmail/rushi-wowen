@@ -1,7 +1,9 @@
 'use strict';
 
+const APP_VERSION = '1.2.0';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
+  update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
   book: '<path d="M12 6C9 4 6 3.5 2 4.6v14c4-1.1 7-.6 10 1.4 3-2 6-2.5 10-1.4v-14C18 3.5 15 4 12 6v14"/>',
   star: '<path d="m12 2.5 3 6.1 6.7 1-4.8 4.7 1.1 6.8-6-3.2-6 3.2 1.1-6.8-4.8-4.7L9 8.6Z"/>',
   history: '<path d="M3 4v5h5M3.6 8.8a9 9 0 1 1-.1 6.1M12 7v5l3.5 2"/>',
@@ -54,12 +56,17 @@ const prefs = { ...defaults, ...read('settings') };
 const visits = read('history') || {};
 const favorites = new Set(read('stars') || []);
 let personal = read('books') || [];
-const catalog = () => [...window.FOUR, ...personal];
+const singles = window.MORE || [];
+const builtin = [...window.FOUR, ...singles];
+const catalog = () => [...builtin, ...personal];
+const collectionOf = b => b.custom ? '自訂經文' : FOUR.includes(b) ? '四合經' : '單行經典';
 const findBook = id => catalog().find(b => b.id === id);
 const bodyOf = b => b.sections.flatMap(s => s.paragraphs).join('\n');
 const sizeOf = b => (bodyOf(b).match(/[\p{L}\p{N}]/gu) || []).length;
-const nameOf = b => b.id === 'lotus' ? '觀世音菩薩普門品' : b.title;
-const preface = b => b.id === 'medicine' ? '唐・玄奘 譯' : b.custom ? '自訂經文' : '姚秦・鳩摩羅什 譯';
+const shortTitles = { lotus: '觀世音菩薩普門品', samantabhadra: '普賢行願品' };
+const translators = { medicine: '唐・玄奘 譯', samantabhadra: '唐・般若 譯', ksitigarbha: '唐・實叉難陀 譯' };
+const nameOf = b => shortTitles[b.id] || b.title;
+const preface = b => b.custom ? '自訂經文' : translators[b.id] || '姚秦・鳩摩羅什 譯';
 const historyBooks = () => catalog().filter(b => visits[b.id]).sort((a,b) => visits[b.id].time - visits[a.id].time);
 const modal = $('#sheet'), panel = $('#panel'), viewer = $('#viewport'), reader = $('#reader');
 let tab = 'library', current = null, homeY = 0;
@@ -76,14 +83,15 @@ function renderHero() {
   const last = historyBooks()[0];
   const book = last || FOUR[0];
   const visit = visits[book.id];
-  const chapter = book.sections[visit?.section || 0]?.title;
+  const section = book.sections[visit?.section || 0];
+  const chapter = section?.title;
   const label = visit ? (visit.percent === 100 ? '再次讀誦' : '繼續讀誦') : '今日讀誦';
   const title = book.id === 'medicine' ? '藥師琉璃光如來<wbr><span>本願功德經</span>' : text(nameOf(book));
   return `<section class="hero">
     <div class="hero-copy">
       <div class="eyebrow">${icon(visit ? 'history' : 'sun')}${label}<i></i></div>
       <h1 class="${nameOf(book).length > 9 ? 'long' : ''}">${title}</h1>
-      <p>${book.custom ? '自訂經文' : '四合經'}${chapter ? '　·　' + text(chapter) : ''}${visit ? '　·　' + visit.percent + '%' : ''}</p>
+      <p>${text(section?.volume || collectionOf(book))}${chapter ? '　·　' + text(chapter) : ''}${visit ? '　·　' + visit.percent + '%' : ''}</p>
       <button class="primary" data-start="${book.id}">${icon('play')}${visit ? label : '開始讀誦'}</button>
     </div>
   </section>`;
@@ -129,7 +137,8 @@ function renderHome() {
     <p>${favoritesTab ? '點按經名旁的星號，就能在這裡找到常讀的經文。' : '開始讀誦後，這裡會記下每部經的上次進度。'}</p>
     <button class="primary" data-tab="library">回到經藏</button></div>`;
   $('#shelf').innerHTML = (tab === 'library'
-    ? renderHero() + group('四合經', FOUR, true) + (personal.length ? group('自訂經文', personal) : '')
+    ? renderHero() + group('四合經', FOUR, true) + (singles.length ? group('單行經典', singles) : '')
+      + (personal.length ? group('自訂經文', personal) : '')
     : group(title, books) + (books.length ? '' : empty))
     + `<footer><button data-action="about">經文出處</button><i></i><button data-action="install">加入主畫面</button></footer>`;
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
@@ -150,10 +159,15 @@ let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
 function measure() {
   maxScroll = Math.max(0, viewer.scrollHeight - viewer.clientHeight);
-  anchors = [...viewer.querySelectorAll('[data-part]')].map(el => ({
-    y: el.offsetTop, section: Number(el.dataset.part), node: el
-  }));
-  chapters = anchors.filter(a => a.node.tagName === 'H2');
+  // Editorial navigation labels stay out of the recited text and its annotations.
+  let heading = null;
+  anchors = [...viewer.querySelectorAll('[data-part]')].map((el, index) => {
+    const section = Number(el.dataset.part);
+    const title = el.tagName === 'H2' ? current.sections[section].title : current.navigation?.[index];
+    if (title) heading = index;
+    return { y: el.offsetTop, section, node: el, title, heading };
+  });
+  chapters = anchors.filter(a => a.title);
   const textHeight = $('#end').offsetTop - (anchors[0]?.y || 0);
   baseSpeed = Math.max(2, Math.min(100, textHeight * 3 / Math.max(1, sizeOf(current))));
 }
@@ -170,8 +184,8 @@ function snapshot() {
 function updatePosition() {
   if (!current || !anchors.length) return;
   const mark = lastSnapshot = snapshot();
-  const section = current.sections[mark.section];
-  $('#chapter-name').textContent = section.title || '經文目錄';
+  const title = anchors[anchors[mark.index].heading]?.title || '經文目錄';
+  if ($('#chapter-name').textContent !== title) $('#chapter-name').textContent = title;
   $('#percent').textContent = mark.percent + '%';
   $('#progress').value = maxScroll ? Math.round(viewer.scrollTop / maxScroll * 1000) : 0;
   $('#progress').setAttribute('aria-valuetext', mark.percent + '%');
@@ -365,7 +379,7 @@ function advance(now) {
   stop();
   updatePosition();
   const list = catalog(), next = list[list.indexOf(current) + 1];
-  if (prefs.continuous && next && !!current.custom === !!next.custom) {
+  if (prefs.continuous && next && collectionOf(current) === collectionOf(next)) {
     openBook(next, true, null, true);
   } else {
     if (reader.classList.contains('focus')) toggleFocus();
@@ -435,8 +449,13 @@ function settings() {
     return `<label class="check">${label}<input type="checkbox" data-check="${key}" ${prefs[key] ? 'checked' : ''}></label>`;
   }
   sheet('閱讀設定', `
+    <div class="app-update">
+      <span id="app-version">目前版本 v${APP_VERSION}</span>
+      <button id="check-updates" data-action="update" aria-describedby="update-status">${icon('update')}<span>檢查更新</span></button>
+      <p id="update-status" role="status" aria-live="polite"></p>
+    </div>
     <div class="sample">${sampleText()}</div>
-    ${check('zhuyin','顯示注音（四合經）')}
+    ${check('zhuyin','顯示注音（內建經文）')}
     <label class="size-label">字級<input id="size" type="range" min="18" max="48" step="1" value="${prefs.size}"><output>${prefs.size}</output></label>
     <h3>字體</h3>${choices('font', [['serif','明體'], ['sans','黑體'], ['kai','楷體']])}
     <h3>行距</h3>${choices('spacing', [[1.6,'緊密'], [1.95,'標準'], [2.35,'寬鬆']])}
@@ -447,6 +466,7 @@ function settings() {
     <button class="row-link" data-action="install">加入 iPhone 主畫面${icon('right')}</button>
     <button class="row-link" data-action="about">經文出處與版本${icon('right')}</button>
     <button class="full primary" data-action="close">完成</button>`);
+  paintUpdate();
   const size = $('#size');
   paintRange(size);
   size.oninput = () => {
@@ -474,22 +494,25 @@ function changePrefs() {
 function contents() {
   const many = chapters.length > 1;
   const items = many ? chapters : anchors.filter(a => a.node.tagName === 'P');
+  const selected = many ? anchors[anchors[readingIndex].heading] : anchors[readingIndex];
   sheet('經文目錄', `<button class="row-link" data-anchor="0">${icon('book')}回到經首</button>` +
     items.map((anchor, i) => {
-      const title = anchor.node.textContent;
-      const active = many ? lastSnapshot.section === i : anchors[readingIndex] === anchor;
-      return `<button class="row-link ${active ? 'active' : ''}" data-anchor="${anchor.y}">
+      const title = anchor.title || anchor.node.textContent;
+      const volume = current.sections[anchor.section].volume;
+      const startVolume = volume && (!i || current.sections[items[i - 1].section].volume !== volume);
+      return (startVolume ? `<h3 class="volume">${text(volume)}</h3>` : '') +
+        `<button class="row-link ${selected === anchor ? 'active' : ''}" data-anchor="${anchor.y}">
         ${text(many || title.length <= 16 ? title : title.slice(0,16) + '…')}${icon('right')}</button>`;
     }).join(''));
   $('.active', panel)?.scrollIntoView({block:'center'});
 }
 function about() {
   sheet('經文出處與版本', `<div class="prose">
-    <p>四篇依<a href="https://iherlu.art/?product=c098" target="_blank" rel="noopener">和裕文化《四合經》C098</a>的目錄順序編排，採用中文維基文庫公開古譯本。未附紙本儀軌及附錄，分段、標點與用字可能有別。</p>
+    <p>選篇及卷次參照和裕文化<a href="https://iherlu.art/?product=c098" target="_blank" rel="noopener">《四合經》</a>、<a href="https://iherlu.art/?product=c321" target="_blank" rel="noopener">《普賢行願品》</a>與<a href="https://iherlu.art/?product=c021" target="_blank" rel="noopener">《地藏菩薩本願經》</a>。經文採中文維基文庫公開古譯本，未附紙本儀軌及附錄，分段、標點與用字可能有別。</p>
     <p>注音參考<a href="https://a1.wisdomchild.art/books/wzbo/" target="_blank" rel="noopener">和裕公開試閱</a>的右側直排與可見字音，其他段落依國語及佛經讀誦資料整理。未能逐字核對全書，佛名、咒語及多音字可能因版本或傳承而異。</p>
     <p>以下連結可查看經文底本與貢獻者。</p>
-    ${FOUR.map(b => `<a class="row-link" target="_blank" rel="noopener" href="${b.url}">${text(b.title)}${icon('arrow')}</a>`).join('')}
-    <p>經文經分段、移除註記與少數校字，依 <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a> 分享。<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/FOUR-SOURCES.md" target="_blank" rel="noopener">整理及校訂說明</a></p>
+    ${builtin.map(b => `<a class="row-link" target="_blank" rel="noopener" href="${b.url}">${text(b.title)}${icon('arrow')}</a>`).join('')}
+    <p>經文經分段、移除註記與少數校字，依 <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a> 分享。整理及校訂說明見<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/FOUR-SOURCES.md" target="_blank" rel="noopener">《四合經》</a>及<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/MORE-SOURCES.md" target="_blank" rel="noopener">單行經典</a>。</p>
     <p>本機字型為 Noto Serif TC 及 Noto Serif CJK TC 子集，依 SIL OFL 1.1 授權。讀誦時間以每分鐘 180 字估算。</p>
     <p>你的收藏、進度和新增經文只儲存在目前的裝置與瀏覽器。清除網站資料後無法復原。</p>
   </div>`);
@@ -517,7 +540,8 @@ function install() {
 function search() {
   sheet('搜尋經文', '<input type="search" id="query" placeholder="輸入經名或經文片段" aria-label="搜尋經名或內文" maxlength="100"><div id="results"></div>');
   const input = $('#query');
-  const aliases = { diamond:'金剛經', medicine:'藥師經', amitabha:'彌陀經', lotus:'普門品 法華經' };
+  const aliases = { diamond:'金剛經', medicine:'藥師經', amitabha:'彌陀經', lotus:'普門品 法華經',
+    samantabhadra:'華嚴經 十大願王 普賢十願', ksitigarbha:'地藏經 地藏本願經' };
   input.oninput = () => {
     const q = input.value.trim();
     const results = [];
@@ -599,7 +623,113 @@ function editBook(b) {
   };
 }
 
+// A previous page may still be open after a newer worker has taken control.
+// Compare the running page with the activated worker, not just 'updatefound'.
+const canUpdate = location.protocol !== 'file:' && 'serviceWorker' in navigator;
+const registerApp = () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+let updateMessage = '', updateBusy = false, downloaded = '';
+function paintUpdate(message = updateMessage, busy = updateBusy) {
+  updateMessage = message;
+  updateBusy = busy;
+  const button = $('#check-updates');
+  if (!button) return;
+  button.disabled = busy;
+  button.setAttribute('aria-busy', busy);
+  $('span', button).textContent = busy ? '更新中…' : downloaded ? '套用更新' : '檢查更新';
+  $('#update-status').textContent = message;
+}
+async function checkRegistration() {
+  const reg = await navigator.serviceWorker.getRegistration() || await registerApp();
+  if (!reg.installing && !reg.waiting) await reg.update();
+  return reg.installing || reg.waiting || reg.active;
+}
+function waitForActivation(worker) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(false), 60000);
+    function finish(ok) {
+      clearTimeout(timer);
+      worker.removeEventListener('statechange', onChange);
+      if (ok) resolve();
+      else reject(new Error('Install failed'));
+    }
+    function onChange() {
+      if (worker.state === 'activated') finish(true);
+      else if (worker.state === 'redundant') finish(false);
+    }
+    worker.addEventListener('statechange', onChange);
+    onChange();
+  });
+}
+function workerVersion(worker) {
+  return new Promise((resolve, reject) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => {
+      channel.port1.close();
+      reject(new Error('Version request timed out'));
+    }, 5000);
+    channel.port1.onmessage = event => {
+      clearTimeout(timer);
+      channel.port1.close();
+      resolve(event.data.version);
+    };
+    worker.postMessage({ type: 'APP_VERSION' }, [channel.port2]);
+  });
+}
+async function checkUpdates() {
+  if (updateBusy) return;
+  if (!canUpdate) return paintUpdate('請從正式網站或主畫面 App 檢查更新。');
+  if (!downloaded && !navigator.onLine) return paintUpdate('目前離線，請連上網路後再試。');
+  const clicked = $('#check-updates');
+  paintUpdate('正在檢查新版本…', true);
+  let timer;
+  try {
+    if (!downloaded) {
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Update check timed out')), 30000);
+      });
+      const worker = await Promise.race([checkRegistration(), timeout]);
+      if (!worker) throw new Error('No service worker');
+      if (worker.state !== 'activated') {
+        paintUpdate('正在下載新版與離線經文…');
+        await waitForActivation(worker);
+      }
+      const version = await workerVersion(worker);
+      if (!version) throw new Error('No version');
+      if (version === APP_VERSION) return paintUpdate('已是最新版本。', false);
+      downloaded = version;
+    }
+    // Do not reload over a new reading session or an unsaved personal text.
+    if (!modal.open || clicked !== $('#check-updates')) {
+      paintUpdate('新版已下載，下次開啟時會自動套用。', false);
+      return;
+    }
+    stop();
+    paintUpdate('正在套用新版…');
+    try {
+      sessionStorage.setItem('sutra.upgrade', JSON.stringify({ version: downloaded, tab, y: current ? homeY : scrollY }));
+    } catch { /* The reload also works without session storage. */ }
+    location.reload();
+  } catch {
+    paintUpdate('更新未完成，請確認網路後再試。仍可使用原版本。', false);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function restoreAfterUpdate() {
+  try {
+    const previous = JSON.parse(sessionStorage.getItem('sutra.upgrade'));
+    if (!previous) return;
+    sessionStorage.removeItem('sutra.upgrade');
+    tab = previous.tab;
+    renderHome();
+    if (current) homeY = previous.y;
+    else window.scrollTo(0, previous.y);
+    notify(previous.version === APP_VERSION ? '已更新至 v' + APP_VERSION : '新版已下載，請重新開啟 App');
+  } catch { /* Storage may be unavailable in private browsing. */ }
+}
+
 const actions = {
+  update: checkUpdates,
   search, settings, contents, install, about,
   zhuyin: () => {
     prefs.zhuyin = !prefs.zhuyin;
@@ -673,6 +803,5 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 window.addEventListener('popstate', route);
 route();
 initialPage = false;
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('./sw.js').catch(() => notify('離線經文尚未儲存，請連線後重試'));
-}
+restoreAfterUpdate();
+if (canUpdate) registerApp().catch(() => notify('離線經文尚未儲存，請連線後重試'));

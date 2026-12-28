@@ -10,7 +10,7 @@ options.flavor = 'woff2'
 sub = subset.Subsetter(options)
 chars = set('如是我聞四合經典書庫我的收藏讀誦紀錄新增經文經藏自訂匯入設定注音')
 chars.update(chr(n) for n in range(0x3105, 0x312a))
-for path in ('data/four.js', 'app.js', 'index.html'):
+for path in ('data/four.js', 'data/more.js', 'app.js', 'index.html'):
     if (root/path).exists():
         chars.update((root/path).read_text(encoding='utf-8'))
 sub.populate(text='ˊˇˋ˙' + ''.join(sorted(c for c in chars if ord(c) >= 0x3000)))
