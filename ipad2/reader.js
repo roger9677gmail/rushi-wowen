@@ -245,10 +245,10 @@
     if (mark && offset > 0 && travel > 2 && mark.offset >= 0 && mark.offset < total &&
         typeof mark.phase === 'number' && isFinite(mark.phase)) {
       var first = rowAt(mark.offset);
-      // A partially scrolled column can put its notes beyond the right edge
-      // when its pitch changes. Center the bookmarked column in the first
-      // full slot, keeping the exact character for the next rewrap or reopen.
-      if (options.vertical && options.zhuyin && mark.size !== options.size) {
+      // Scaling a partial line can clip its notes at the top or right edge.
+      // Center the new row or column containing the bookmarked character
+      // in the first full slot, keeping that character for later rewraps.
+      if (options.zhuyin && mark.size !== options.size) {
         mark = { offset: mark.offset, phase: edgePadding / pitch, size: options.size };
       }
       // At 100% the enlarged text may no longer fit on one screen. Keep

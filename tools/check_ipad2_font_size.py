@@ -1,4 +1,4 @@
-"""Resize annotated vertical text offline and check the actual reading column."""
+"""Resize annotated text offline and check the visible leading row or column."""
 import argparse
 
 from check_ipad2 import LANDSCAPE, PORTRAIT, install, ready
@@ -39,8 +39,8 @@ def resize(page, size):
 
 def check_notes(page, size, first=None):
     # Check the generated syllable and tone against the offline source. For
-    # the rightmost column, also check clipping by the reading viewport.
-    page.locator("#stage .lr-vertical.lr-notes").evaluate(r"""(sheet, [size, first]) => {
+    # the leading row or column, check the glyph and both annotations for clipping.
+    page.locator("#stage .lr-sheet.lr-notes").evaluate(r"""(sheet, [size, first]) => {
         const view = sheet.parentElement.getBoundingClientRect();
         let offset = reference.indexOf(sheet.textContent), checked = 0;
         if (getComputedStyle(sheet.querySelector('.lr-p')).fontSize !== size + 'px')
@@ -51,7 +51,9 @@ def check_notes(page, size, first=None):
             const sound = readings[at];
             if (!sound) continue;
             const box = cell.getBoundingClientRect();
-            if (box.right <= view.left || box.left >= view.right) continue;
+            if (box.right <= view.left || box.left >= view.right ||
+                box.bottom <= view.top || box.top >= view.bottom) continue;
+            const leading = first && at >= first.start && at <= first.stop;
             const note = getComputedStyle(cell, '::before');
             const tone = getComputedStyle(cell, '::after');
             const letters = note.content.replace(/\\a\s?|["\n]/gi, '');
@@ -62,32 +64,37 @@ def check_notes(page, size, first=None):
                 if (mark.content === 'none' || mark.display === 'none' || mark.visibility !== 'visible' ||
                     !(parseFloat(mark.height) > 0 && parseFloat(mark.width) > 0))
                     throw Error('Missing syllable or tone at ' + at);
+                const top = box.top + parseFloat(mark.top) + parseFloat(mark.marginTop);
                 const right = box.left + parseFloat(mark.left) + parseFloat(mark.width);
-                if (first && at >= first.start && at <= first.stop && right > view.right + .1)
+                if (leading && (top < view.top - .1 || right > view.right + .1))
                     throw Error('Clipped leading annotation at ' + at + ' size ' + size);
             }
+            if (leading && (box.top < view.top - .1 || box.right > view.right + .1))
+                throw Error('Clipped leading cell at ' + at + ' size ' + size);
             checked++;
         }
         if (!checked) throw Error('No annotated text');
     }""", [size, first])
 
 
-def check_sizes(page):
-    page.set_viewport_size(PORTRAIT)
-    page.goto(install(page))  # The server has stopped.
-    open_book(page)
+def check_layout(page, direction):
     page.locator("#reading .gear").tap()
     page.locator("#phonetic").check()
-    page.locator("[data-action=vertical]").tap()
+    page.locator(f"[data-action={direction}]").tap()
     page.locator("[data-action=close]").tap()
     for viewport in (PORTRAIT, LANDSCAPE):
         turn(page, viewport)
-        # These offsets put a column near the right edge at its initial size.
-        edge = 356 if viewport == PORTRAIT else 405
-        for progress, sizes in [(362, (32, 48, 18, 32)), (354, (18, 48, 18)),
-                                (361, (48, 18, 48)), (edge, (18, 48, 29, 18))]:
+        # Offsets where the leading row or column used to disappear, expose
+        # the preceding line, or clip a syllable that was previously visible.
+        if direction == "vertical":
+            positions = (362, 354, 361, 356 if viewport == PORTRAIT else 405)
+        else:
+            positions = (360, 350, 359, 361) if viewport == PORTRAIT else (366, 351, 350, 356)
+        changes = [(32, 48, 18, 32), (18, 48, 18), (48, 18, 48), (18, 48, 29, 18)]
+        for progress, sizes in zip(positions, changes):
             resize(page, sizes[0])
             page.locator("#progress").fill(str(progress))
+            assert page.locator("#stage .lr-vertical").count() == int(direction == "vertical")
             offset = page.evaluate("LiteReader.position()")
             target = lines(page)[0]["start"]
             for size in sizes[1:]:
@@ -98,7 +105,7 @@ def check_sizes(page):
                 if size == sizes[0]:
                     assert first["start"] == target, ("Drift on return", progress, target, first)
                 check_notes(page, size, first)
-                if progress == edge and size == 48:
+                if progress == positions[-1] and size == 48:
                     page.locator("[data-action=home]").tap()
                     page.reload()
                     open_book(page)
@@ -122,7 +129,15 @@ def check_sizes(page):
             assert page.locator("#percent").text_content() == "100%"
             check_notes(page, size, after[0])
         assert after[0]["start"] == final[0]["start"]
-        print(" ", viewport, "vertical resize, annotations, offline resume and playback OK")
+        print(" ", viewport, direction, "resize, annotations, offline resume and playback OK")
+
+
+def check_sizes(page):
+    page.set_viewport_size(PORTRAIT)
+    page.goto(install(page))  # The server has stopped.
+    open_book(page)
+    for direction in ("horizontal", "vertical"):
+        check_layout(page, direction)
 
 
 if __name__ == "__main__":

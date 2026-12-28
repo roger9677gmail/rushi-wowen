@@ -1,6 +1,6 @@
 /* Only used in modern browsers. Safari 9 reads offline.appcache directly. */
 const prefix = 'ipad2-sutra-';
-const build = '0583f6d77a58b3ef';
+const build = 'd46b37afef3db622';
 const bucket = prefix + build;
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
