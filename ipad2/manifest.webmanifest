@@ -1,0 +1,11 @@
+{
+  "name":"如是我聞 · iPad 輕量版",
+  "short_name":"如是我聞",
+  "lang":"zh-Hant-TW",
+  "start_url":"./",
+  "scope":"./",
+  "display":"standalone",
+  "background_color":"#faf7ef",
+  "theme_color":"#faf7ef",
+  "icons":[{"src":"icon.png","type":"image/png","sizes":"180x180"}]
+}

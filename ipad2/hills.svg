@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="200" viewBox="0 0 680 200">
+ <defs>
+  <linearGradient id="fog" x2="0" y2="1"><stop stop-color="#acaa90"/><stop offset="1" stop-color="#f5ecda"/></linearGradient>
+  <linearGradient id="near" x2=".2" y2="1"><stop stop-color="#78867b"/><stop offset="1" stop-color="#a8ac94"/></linearGradient>
+  <g id="pine"><path d="M0 0l-1-24L1-8 1 0zm-1-23l-6 9 6-2 -9 8 10-3 9 3-7-7 5 2z"/></g>
+  <g id="trees"><use href="#pine" xlink:href="#pine" xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate(-13 2) scale(.7)"/><use xlink:href="#pine" xmlns:xlink="http://www.w3.org/1999/xlink"/><use xlink:href="#pine" xmlns:xlink="http://www.w3.org/1999/xlink" transform="translate(12 -2) scale(.65)"/></g>
+ </defs>
+ <circle cx="435" cy="68" r="35" fill="#cc7554" opacity=".82"/>
+ <path fill="url(#fog)" opacity=".57" d="M82 136l99-44 27 4 21-12 30 2 53-25 28 16 32 4 10 10 27-7 34 15 37-28 18-4 22-17 16 4 14-5 55-33 10 3 10-7 26 14 16-8 45 8v117z"/>
+ <path fill="url(#fog)" d="M177 143l76-27 19 1 38-20 33 12 31-7 12 1 28-18 46 24 15-4 15-8 18-2 38-29 15 10 49-34 52 53 40-28v93z"/>
+ <path fill="url(#near)" opacity=".77" d="M77 200l53-21 31-3 17-11 38-8 22-12 40-10 26-15 33-9 16 9 21 3 19 15 22 3 35 16 36 11 44 8v24"/>
+ <path fill="#f2e6d0" d="M158 192q116-45 185-32t146-3l18 12q-57 10-147 3t-202 20" opacity=".48"/>
+ <g fill="#685e46" transform="translate(532 118)">
+  <path d="M-3-55l3-19 3 19 9 7 10-1-7 5h-30l-7-5 10 1zM-13-44h26v9h-26zm0 9 18 1 20-3-8 7h-34l-8-7zM-15-30h30v11h-30zm0 10 11 1 31-4-9 8h-36l-9-8zM-16-15h32V0h-32Z"/>
+  <path fill="#efc991" d="M-8-43h2v6h-2zm7 0h2v6h-2zm7 0h2v6H6zm-16 15h3v6h-3zm9 0h2v6h-2zm8 0h3v6H7zm-17 15h3v8h-3zm17 0h3v8H7z"/>
+ </g>
+ <g fill="#6c7869" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <use xlink:href="#trees" transform="translate(495 120) scale(.79)"/><use xlink:href="#trees" transform="translate(563 121) scale(1.27)"/>
+  <use xlink:href="#trees" transform="translate(588 111) scale(.85)"/><use xlink:href="#trees" transform="translate(332 120) scale(.55)" opacity=".6"/>
+ </g>
+ <path fill="url(#near)" d="M280 200q94-15 135-41l19-2 42-31 44-15 31 3 19 5 39-17 28-21 43 15v104z"/>
+ <path fill="#526557" d="M387 200l66-17 10-12 57-6 33-18 22-5 50-34 55-12v104z"/>
+ <g fill="#485d51" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <use xlink:href="#trees" transform="translate(646 112) scale(1.8)"/><use xlink:href="#trees" transform="translate(601 132) scale(1.1)"/>
+  <use xlink:href="#trees" transform="translate(679 109) scale(2.3)"/><use xlink:href="#trees" transform="translate(568 154) scale(.9)"/>
+ </g>
+ <path d="M316 41q6-2 10 4 2-6 9-7m7 17q5-1 8 3 2-5 8-6m8-23q4 0 7 3 2-5 6-5" stroke="#6a6453" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+</svg>

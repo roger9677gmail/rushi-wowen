@@ -6,6 +6,14 @@
 
 ![如是我聞安裝網址](assets/iphone.png)
 
+## iPad 2 輕量版
+
+在 iPad 2 的 Safari 一般分頁開啟 [iPad 2 專用網址](https://roger9677gmail.github.io/rushi-wowen/ipad2/)，點分享、加入主畫面。**再從新圖示連網開啟，等右上角顯示「可離線閱讀」**。開飛航模式，關閉再重開，試讀《華嚴經》第八十卷。若舊系統無法連線，可使用[私人區網備援](tools/IPAD2.txt)。
+
+九部經文共 99 卷及注音約 4.35 MB。點經名閱讀，點經文暫停或繼續，手指滑動會暫停。右上角齒輪可改橫書、直書、字級、注音及自動接卷。更新時連網點「檢查更新」，下載完成點「套用更新」。進度及設定儲存在這部裝置，和一般版分開。清除網站資料也會刪掉離線內容與紀錄。
+
+輕量版優先保留讀誦，未包含自訂匯入、全文搜尋及收藏。舊版 Safari 使用 [Application Cache](https://developer.apple.com/documentation/webkitjs/domapplicationcache)，現代瀏覽器使用子目錄專用的 Service Worker。實體 iPad 2 的儲存空間、載入速度及網路相容性需在裝置上確認。
+
 ## 加入 iPhone 主畫面
 
 1. 在 Safari 點「分享」，選「加入主畫面」。如果找不到，請先展開「檢視更多內容」。
@@ -64,3 +72,4 @@
 - 執行 `python tools/check_zhuyin_fit.py --browser both` 檢查橫書、直書在各字級的注音與聲調是否都在一個字高內，以及直書相鄰注音的間隔。
 - 執行 `python tools/check_scrolling.py --browser both` 檢查 4 倍速捲動、遠距跳轉和可見段落注音。輸出為測試瀏覽器的動畫回呼間隔，實機流暢度會因裝置和使用情況而異。
 - 執行 `python tools/check_updates.py --browser both` 模擬版本更新、離線和不完整的發佈，確認資料保留及離線可用性。
+- iPad 2 版的經文或注音異動時，先執行 `python tools/build_ipad2_data.py`。修改輕量版後執行 `python tools/build_ipad2.py --zip` 重建離線清單、版本與區網安裝包。若需從主版字型重建 WOFF，加上 `--fonts`。發佈前執行 `python tools/check_ipad2_cache.py` 和 `python tools/check_ipad2.py`。發佈後執行 `python tools/check_ipad2_cache.py --live https://roger9677gmail.github.io/rushi-wowen/ipad2/` 核對網站檔案及清單類型。
