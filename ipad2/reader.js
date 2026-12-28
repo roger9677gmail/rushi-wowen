@@ -3,7 +3,8 @@
   'use strict';
   var stage, sheet, lines, syllables, options, callbacks;
   var rows, total, pitch, gutter, across, viewport, travel, rate;
-  var visible, base, painted, cursor, playing, frame, then, lastProgress;
+  var visible, strips, stripRows, painted, cursor, playing, frame, then, lastProgress;
+  var transform = 'transform' in doc.documentElement.style ? 'transform' : 'webkitTransform';
   var drag, resizeTimer, resizeFrame, lastTouch, pivot;
   var han = /[\u3400-\u9fff\uf900-\ufaff]|[\ud840-\ud88b][\udc00-\udfff]/;
   var opening = /[「『《]/;
@@ -104,11 +105,11 @@
     return parts.join('');
   }
 
-  function place(node, index) {
+  function place(node, index, first) {
     var row = rows[index], size = row.size;
     var pad = lines[row.line][2] === 'p' ? gutter : Math.round((across - row.width) / 2);
     var ink = options.vertical && options.zhuyin ? size * 1.65 : size;
-    var distance = (index - base) * pitch + Math.round((pitch - ink) / 2) + 10;
+    var distance = (index - first) * pitch + Math.round((pitch - ink) / 2) + 10;
     if (options.vertical) {
       node.style.right = distance + 'px';
       node.style.top = pad + 'px';
@@ -117,46 +118,58 @@
       node.style.left = pad + 'px';
     }
   }
+  // Lay out a few rows once, off screen. Repositioning every visible glyph
+  // while resetting a parent transform can flash an old frame on WebKit.
+  function makeStrip(start) {
+    var end = Math.min(rows.length, start + stripRows);
+    var box = doc.createElement('div'), i, node;
+    box.className = 'lr-strip';
+    box.style[options.vertical ? 'width' : 'height'] = (end - start) * pitch + 'px';
+    for (i = start; i < end; i++) {
+      node = doc.createElement('div');
+      node.className = 'lr-row lr-' + lines[rows[i].line][2];
+      node.style.fontSize = rows[i].size + 'px';
+      node.innerHTML = markup(rows[i]);
+      place(node, i, start);
+      box.appendChild(node);
+      visible[i] = node;
+    }
+    return { node: box, start: start, end: end, origin: start * pitch };
+  }
+  function prepare(first) {
+    var lo = Math.floor(Math.max(0, first - 2) / stripRows) * stripRows;
+    var hi = Math.min(rows.length, first + Math.ceil(viewport / pitch) + 3);
+    var i, j, strip, next;
+    for (i = strips.length - 1; i >= 0; i--) {
+      strip = strips[i];
+      if (strip.start >= lo && strip.start < hi) continue;
+      for (j = strip.start; j < strip.end; j++) delete visible[j];
+      sheet.removeChild(strip.node);
+      strips.splice(i, 1);
+    }
+    // Insert in reading order even after a backward drag or a long seek.
+    for (i = lo, j = 0; i < hi; i += stripRows, j++) {
+      next = strips[j];
+      if (next && next.start === i) continue;
+      strip = makeStrip(i);
+      strips.splice(j, 0, strip);
+      sheet.insertBefore(strip.node, next ? next.node : null);
+    }
+  }
   function paint() {
     var px = Math.round(cursor * travel / rows.length);
     if (painted === px) return;
-    var first = Math.floor(px / pitch), i, node, transform;
-    if (painted < 0 || Math.floor(painted / pitch) !== first) {
-      var lo = Math.max(0, first - 2);
-      var hi = Math.min(rows.length, first + Math.ceil(viewport / pitch) + 3);
-      // Rebase regularly so even a long volume never needs a giant texture.
-      var rebase = Math.abs(first - base) > 5;
-      if (rebase) base = first;
-      for (i in visible) {
-        if (visible.hasOwnProperty(i) && (i < lo || i >= hi)) {
-          sheet.removeChild(visible[i]);
-          delete visible[i];
-        }
-      }
-      var next = sheet.firstChild;
-      for (i = lo; i < hi; i++) {
-        node = visible[i];
-        if (!node) {
-          node = doc.createElement('div');
-          node.className = 'lr-row lr-' + lines[rows[i].line][2];
-          node.style.fontSize = rows[i].size + 'px';
-          node.innerHTML = markup(rows[i]);
-          place(node, i);
-          sheet.insertBefore(node, next);
-          visible[i] = node;
-        } else {
-          next = node.nextSibling;
-          if (rebase) place(node, i);
-        }
-      }
-    }
+    var first = Math.floor(px / pitch), i, strip, shift;
+    if (painted < 0 || Math.floor(painted / pitch) !== first) prepare(first);
     painted = px;
-    // Only one composited layer moves. Use whole LCD pixels at low speeds.
-    var shift = px - base * pitch;
-    transform = options.vertical ? 'translate3d(' + shift + 'px,0,0)' :
-      'translate3d(0,' + (-shift) + 'px,0)';
-    sheet.style.webkitTransform = transform;
-    sheet.style.transform = transform;
+    // All strips share a single integer displacement. Their text and local
+    // layout stay fixed for the entire time they are visible.
+    for (i = 0; i < strips.length; i++) {
+      strip = strips[i];
+      shift = px - strip.origin;
+      strip.node.style[transform] = options.vertical ? 'translate3d(' + shift + 'px,0,0)' :
+        'translate3d(0,' + (-shift) + 'px,0)';
+    }
   }
 
   // The last lines must stay on screen at 100%, so paint() spreads a volume
@@ -258,7 +271,9 @@
     travel = Math.max(0, (rows.length - 1) * pitch - Math.min(pitch * 2, viewport * .25));
     rate = rows.length * 3 / Math.max(1, words);
     visible = {};
-    base = 0;
+    // Keep the backing layers small on the original iPad 2, at all sizes.
+    stripRows = clamp(Math.round(200 / pitch), 2, 6);
+    strips = [];
     painted = -1;
     sheet.className = 'lr-sheet' + (vertical ? ' lr-vertical' : '') + (options.zhuyin ? ' lr-notes' : '');
     sheet.innerHTML = '';
@@ -302,7 +317,8 @@
   }
   function tick(now) {
     if (!playing) return;
-    var dt = then && !resizeFrame ? clamp(now - then, 0, 64) : 0;
+    // A long main-thread stall should not become a large catch-up jump.
+    var dt = then && !resizeFrame ? clamp(now - then, 0, 40) : 0;
     then = now;
     move(cursor + dt * rate * options.speed / 1000);
     if (!playing) return;
@@ -389,7 +405,7 @@
     pivot = null;
     listen('removeEventListener');
     stage.innerHTML = '';
-    stage = sheet = rows = visible = lines = syllables = drag = options = callbacks = null;
+    stage = sheet = rows = strips = visible = lines = syllables = drag = options = callbacks = null;
   }
   function mount(volume, table, prefs, offset, events, mark) {
     destroy();

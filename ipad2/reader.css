@@ -23,6 +23,8 @@
   white-space: pre;
   text-align: left;
 }
+.lr-strip { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
+.lr-vertical .lr-strip { left: auto; bottom: 0; }
 .lr-row { position: absolute; }
 .lr-title { font-weight: bold; }
 .lr-author, .lr-volume { color: #786b5f; }

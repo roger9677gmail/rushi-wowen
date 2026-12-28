@@ -71,6 +71,7 @@
 - 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。
 - 執行 `python tools/check_rotation.py --browser both`，比對手機直放和橫放前後的經文字元位置，涵蓋橫書、直書、注音、播放中及卷末。
 - 執行 `python tools/check_ipad2_rotation.py --browser both`，比對 iPad 2 輕量版離線旋轉前後的首字，確認橫書、直書、注音、播放中、卷末及重新開經的位置。
+- 執行 `python tools/check_ipad2_scrolling.py --browser both` 檢查輕量版 4 倍速離線讀誦的行距、文字連續性、捲動方向及可見行是否重排。模擬瀏覽器的測試無法取代舊 iPad 實機的畫面檢查。
 - 執行 `python tools/check_zhuyin_fit.py --browser both` 檢查橫書、直書在各字級的注音與聲調是否都在一個字高內，以及直書相鄰注音的間隔。
 - 執行 `python tools/check_scrolling.py --browser both` 檢查 4 倍速捲動、遠距跳轉和可見段落注音。輸出為測試瀏覽器的動畫回呼間隔，實機流暢度會因裝置和使用情況而異。
 - 執行 `python tools/check_updates.py --browser both` 模擬版本更新、離線和不完整的發佈，確認資料保留及離線可用性。
