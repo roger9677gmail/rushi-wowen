@@ -260,34 +260,42 @@ body.reading, body:has(dialog[open]) { overflow: hidden; }
 .han::before,.han::after {
   position: absolute;
   top: 50%;
-  font: 600 max(.45em, 9.5px)/.94 Sutra,Extra,sans-serif;
+  /* Three stacked symbols occupy .36 × .84 × 3 = .9072 of the Han em. */
+  font: 600 .36em/.84 Sutra,Extra,sans-serif;
   color: var(--red);
   text-align: center;
   pointer-events: none;
   -webkit-user-select: none;
   user-select: none;
 }
+.han.z1::before,.han.z1::after { --zy-offset: -.42em; }
+.han.z2::before,.han.z2::after { --zy-offset: -.84em; }
+.han.z3::before,.han.z3::after { --zy-offset: -1.26em; }
 .han::before {
   content: attr(data-zy);
   content: attr(data-zy) / "";
-  right: .66em;
+  right: .95em;
   width: 1em;
-  margin-top: -.47em;
+  margin-top: var(--zy-offset);
   word-break: break-all;
   line-break: anywhere;
   white-space: normal;
 }
-.han.z2::before { margin-top: -.94em; }
-.han.z3::before { margin-top: -1.41em; }
 /* Size the marks explicitly. On some iOS fonts the spacing accents look like dots. */
 [data-zy]:not([data-tone=""])::after {
-  content: ""; right: .29em; margin-top: -.1em;
-  width: .48em; height: .48em; background-color: currentColor;
+  content: ""; right: .51em; margin-top: -.12em;
+  width: .53em; height: .53em; background-color: currentColor;
 }
 [data-tone="ˊ"]::after { clip-path: polygon(0 79%,80% 0,100% 21%,20% 100%); }
 [data-tone="ˇ"]::after { clip-path: polygon(0 18%,20% 5%,50% 58%,80% 5%,100% 18%,50% 100%); }
 [data-tone="ˋ"]::after { clip-path: polygon(0 21%,20% 0,100% 79%,80% 100%); }
-.han[data-tone="˙"]::after { right: 1.02em; margin-top: -1.57em; width: .28em; height: .28em; border-radius: 50%; }
+/* Center the neutral dot and its letters together within the same character. */
+.han[data-tone="˙"]::before,.han[data-tone="˙"]::after { font-size: .32em; }
+.han[data-tone="˙"]::before { margin-top: calc(var(--zy-offset) + .22em); }
+.han[data-tone="˙"]::after {
+  right: 1.31em; margin-top: calc(var(--zy-offset) - .22em);
+  width: .28em; height: .28em; border-radius: 50%;
+}
 #sutra [data-part]:not(.noted) .han { position: static; }
 #sutra [data-part]:not(.noted) .han::before,
 #sutra [data-part]:not(.noted) .han::after { content: none; }
