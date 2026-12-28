@@ -130,6 +130,68 @@ def check_reader(page):
     print("  offline reload, four books, mobile layout and saved progress OK")
 
 
+def check_zhuyin(page):
+    toggle = page.locator("#toggle-zhuyin")
+    root = page.locator("#sutra")
+    assert toggle.get_attribute("aria-pressed") == "false"
+    chapter = page.locator("#chapter-name").inner_text()
+    original = root.text_content()
+    toggle.tap()
+    assert root.text_content() == original
+    assert page.locator("#chapter-name").inner_text() == chapter
+    assert toggle.get_attribute("aria-pressed") == "true"
+    page.reload()
+    page.locator("#reader").wait_for()
+    assert toggle.get_attribute("aria-pressed") == "true"
+    page.locator("#play").tap()
+    assert speed_sample(page, 600) > 1
+    toggle.tap()
+    assert page.locator("#play").get_attribute("aria-pressed") == "true"
+    assert speed_sample(page, 500) > 1
+    page.locator("#play").tap()
+    assert not root.locator("[data-zy]").count()
+    page.locator("#reader [data-action=settings]").tap()
+    page.locator("[data-check=zhuyin]").check()
+    assert page.locator(".sample [data-zy]").count() == 4
+    page.locator("#sheet header [data-action=close]").tap()
+    page.set_viewport_size({"width": 320, "height": 568})
+    samples = {
+        "diamond": ("般若", "ㄅㄛ ㄖㄜˇ", 5454),
+        "medicine": ("薄伽梵", "ㄅㄛˊ ㄑㄧㄝˊ ㄈㄢˋ", 5411),
+        "amitabha": ("迦葉", "ㄐㄧㄚ ㄕㄜˋ", 1876),
+        "lotus": ("無盡意", "ㄨˊ ㄐㄧㄣˋ ㄧˋ", 2090),
+    }
+    for book, (phrase, expected, count) in samples.items():
+        if book != "diamond":
+            open_book(page, book)
+        check_width(page)
+        assert root.locator("[data-zy]").count() == count
+        assert root.evaluate("""(el, [phrase, expected]) => {
+          const symbols = Array.from(el.querySelectorAll('[data-zy]'));
+          const text = symbols.map(s => s.parentElement.textContent).join('');
+          const i = text.indexOf(phrase);
+          if (i < 0 || symbols.slice(i, i+phrase.length)
+                .map(s => s.dataset.zy + s.dataset.tone).join(' ') !== expected) return false;
+          if (el.scrollWidth > el.clientWidth + 1) return false;
+          return symbols.every(s => {
+            const glyph = s.parentElement.getBoundingClientRect();
+            const note = s.getBoundingClientRect();
+            return note.width > 0 && note.left >= glyph.left + glyph.width * .52
+              && note.right <= glyph.right + 1 && Math.abs(note.y + note.height / 2
+                - glyph.y - glyph.height / 2) < 2;
+          });
+        }""", [phrase, expected]), book
+        page.locator("[data-action=back]").tap()
+        page.locator("#shelf").wait_for()
+    page.locator("[data-action=search]").tap()
+    page.locator("#query").fill("夢幻泡影")
+    page.locator("#results [data-match]").first.tap()
+    assert root.locator("mark [data-zy]").count() == 4
+    toggle.tap()
+    assert root.locator("mark").inner_text() == "夢幻泡影"
+    print("  offline readings, alignment, controls, search and persistence OK")
+
+
 def run(engine):
     print(engine, flush=True)
     cache = ROOT / "work" / "browsers" if engine == "webkit" else Path.home() / "AppData/Local/ms-playwright"
@@ -144,6 +206,7 @@ def run(engine):
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             check_reader(page)
+            check_zhuyin(page)
             assert not errors, errors
         finally:
             browser.close()

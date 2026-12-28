@@ -224,7 +224,11 @@ body.reading, body:has(dialog[open]) { overflow: hidden; }
 #reader { position: fixed; inset: 0; display: flex; flex-direction: column; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
 .reading-head { display: flex; align-items: center; justify-content: space-between; padding: 10px max(24px, (100vw - 1080px)/2); border-bottom: 1px solid var(--line); }
 .reading-head .actions { margin: 0; gap: 4px; }
-.reading-title { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; text-align: center; font-size: 19px; font-weight: 650; letter-spacing: .06em; padding-left: 96px; }
+.reading-title { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; text-align: center; font-size: 19px; font-weight: 650; letter-spacing: .06em; padding-left: 144px; }
+#toggle-zhuyin { position: relative; height: 44px; min-width: 48px; font-size: 15px; font-weight: 550; }
+#toggle-zhuyin::after { content: ""; position: absolute; inset: 5px 0; border: 1px solid var(--line); border-radius: 10px; }
+#toggle-zhuyin[aria-pressed=true] { color: var(--red); }
+#toggle-zhuyin[aria-pressed=true]::after { background: currentColor; opacity: .12; border-color: currentColor; }
 #viewport { flex: 1; position: relative; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; outline: none; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #sutra { margin: 0 auto; max-width: 860px; padding: clamp(28px,5vh,72px) 34px 40vh; font-family: var(--face); font-size: var(--size); line-height: var(--spacing); overflow-wrap: anywhere; letter-spacing: .055em; line-break: strict; }
 #sutra header { text-align: center; margin-bottom: 1.65em; }
@@ -232,6 +236,55 @@ body.reading, body:has(dialog[open]) { overflow: hidden; }
 #sutra header div { font-size: max(15px,.66em); color: var(--muted); margin-top: .72em; }
 #sutra h2 { color: var(--red); font-size: 1em; font-weight: 650; text-align: center; margin: 1.6em 0 .65em; }
 #sutra p { margin-bottom: .8em; text-align: justify; white-space: pre-wrap; }
+/* A syllable stays with its character. Keep ㄧ horizontal and give the tone
+   its own narrow column to the right, independent of Safari's ruby defaults. */
+.han {
+  display: inline-block;
+  position: relative;
+  line-height: 1;
+  letter-spacing: 0;
+  text-align: left;
+  padding-right: max(.78em, 16px);
+}
+.han [data-zy] {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  right: .16em;
+  top: 50%;
+  height: 3em;
+  margin-top: -1.5em;
+  width: 1.5em;
+  font: 600 max(.45em, 9.5px)/.94 Sutra,Extra,sans-serif;
+  color: var(--red);
+  text-align: center;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+[data-zy]::before {
+  content: attr(data-zy);
+  width: 1em;
+  word-break: break-all;
+  line-break: anywhere;
+  white-space: normal;
+}
+/* Size the marks explicitly. On some iOS fonts the spacing accents look like dots. */
+[data-zy]:not([data-tone=""])::after {
+  content: ""; position: absolute; left: .89em; top: 1.4em;
+  width: .48em; height: .48em; background-color: currentColor;
+}
+[data-tone="ˊ"]::after { clip-path: polygon(0 79%,80% 0,100% 21%,20% 100%); }
+[data-tone="ˇ"]::after { clip-path: polygon(0 18%,20% 5%,50% 58%,80% 5%,100% 18%,50% 100%); }
+[data-tone="ˋ"]::after { clip-path: polygon(0 21%,20% 0,100% 79%,80% 100%); }
+.han [data-zy][data-tone="˙"]::after { left: .36em; top: -.07em; width: .28em; height: .28em; border-radius: 50%; }
+.punct { display: inline-block; white-space: nowrap; letter-spacing: -.15em; }
+.annotated #sutra p { text-align: start; }
+.annotated #sutra header { margin-bottom: 1.1em; }
+.annotated #sutra header + h2 { margin-top: 1em; }
+.annotated #sutra h1 { font-size: 1.13em; line-height: 1.78; }
+.annotated #sutra header div { font-size: max(17px,.74em); line-height: 1.9; text-wrap: balance; }
+.annotated #sutra h2 { line-height: 1.8; text-wrap: balance; }
 #end { text-align: center; font: 16px var(--sans); }
 #end img { width: 45px; display: block; margin: 40px auto 12px; }
 #end button { margin: 0 12px; height: 44px; color: var(--red); }
@@ -351,7 +404,7 @@ textarea { display: block; resize: vertical; }
   .hero-copy { padding: 25px 4%; }
   nav { gap: 18px; }
   nav button { font-size: 15px; gap: 5px; }
-  .reading-title { padding-left: 80px; }
+  .reading-title { padding-left: 140px; }
   .reading-head { padding: 6px 15px; }
 }
 @media (max-width: 700px) {
@@ -405,9 +458,13 @@ textarea { display: block; resize: vertical; }
   .reading-title { font-size: 17px; padding: 0; flex: 1; text-align: left; }
   .reading-head { padding: 6px 6px; gap: 0; }
   .reading-head .actions { gap: 0; }
+  #toggle-zhuyin { min-width: 44px; font-size: 14px; }
+  .reading-head:has(#toggle-zhuyin:not([hidden])) .reading-title { font-size: 16px; letter-spacing: .025em; }
   .reading-head .actions svg { width: 21px; height: 21px; }
   #sutra { padding: 30px 22px 35vh; letter-spacing: .045em; }
   #sutra h1 { font-size: 1.23em; }
+  .annotated #sutra { padding-inline: 17px; }
+  .annotated #sutra h1 { font-size: 1.08em; }
   .control-inner { padding: 1px 16px 11px; }
   .position { margin: 0 1px 2px; font-size: 13px; gap: 8px; }
   #chapter-name { min-height: 40px; }

@@ -16,6 +16,7 @@
   <link rel="preload" as="font" type="font/woff2" href="assets/sutra.woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script defer src="data/four.js"></script>
+  <script defer src="data/zhuyin.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -41,6 +42,7 @@
       <button class="icon" aria-label="返回經藏" data-action="back"><i data-icon="back"></i></button>
       <div class="reading-title"></div>
       <div class="actions">
+        <button id="toggle-zhuyin" data-action="zhuyin" aria-pressed="false" aria-label="顯示注音">注音</button>
         <button class="icon" id="reader-star" data-action="favorite"><i data-icon="star"></i></button>
         <button class="icon" aria-label="經文目錄" data-action="contents"><i data-icon="list"></i></button>
         <button class="icon" aria-label="閱讀設定" data-action="settings"><i data-icon="gear"></i></button>

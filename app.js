@@ -49,7 +49,7 @@ function notify(message) {
   toastTimer = setTimeout(() => note.hidden = true, 2200);
 }
 
-const defaults = { size: 26, speed: 10, spacing: 1.95, scheme: 'paper', font: 'serif', awake: true, continuous: false };
+const defaults = { size: 26, speed: 10, spacing: 1.95, scheme: 'paper', font: 'serif', awake: true, continuous: false, zhuyin: false };
 const prefs = { ...defaults, ...read('settings') };
 const visits = read('history') || {};
 const favorites = new Set(read('stars') || []);
@@ -211,6 +211,58 @@ function updateStar() {
   $('#reader-star').setAttribute('aria-label', favoriteLabel(current));
   $('#reader-star').setAttribute('aria-pressed', favorites.has(current.id));
 }
+
+// Keep annotation out of copied text, chapter labels and text search. Safari's
+// native ruby layout cannot reliably position a separate tone on the right.
+function rubyMarkup(ch, sound) {
+  const tone = /[ˊˇˋ˙]$/.test(sound) ? sound.slice(-1) : '';
+  const letters = tone ? sound.slice(0, -1) : sound;
+  return `<span class="han">${ch}<span aria-hidden="true" data-zy="${letters}" data-tone="${tone}"></span></span>`;
+}
+function formatLine(line, readings, highlight) {
+  const sounds = readings && readings.split(' ');
+  let index = 0;
+  function segment(value) {
+    if (!sounds) return text(value);
+    // Bind the opening and closing punctuation to the neighboring character.
+    return text(value).replace(/([「『《]*)([\u3400-\u9fff])([，、。！？；：」』》]*)/g,
+      (_, before, ch, after) => {
+        const unit = rubyMarkup(ch, sounds[index++]);
+        return before || after ? `<span class="punct">${before}${unit}${after}</span>` : unit;
+      });
+  }
+  const start = highlight ? line.indexOf(highlight) : -1;
+  if (start < 0) return segment(line);
+  return segment(line.slice(0, start)) + '<mark>' + segment(highlight) + '</mark>'
+    + segment(line.slice(start + highlight.length));
+}
+let searchHit = null;
+function drawPassage() {
+  const book = current;
+  const readings = !book.custom && window.ZHUYIN?.[book.id];
+  const enabled = Boolean(readings && prefs.zhuyin);
+  const button = $('#toggle-zhuyin');
+  button.hidden = !readings;
+  button.setAttribute('aria-pressed', enabled);
+  button.setAttribute('aria-label', enabled ? '隱藏注音' : '顯示注音');
+  reader.classList.toggle('annotated', enabled);
+  let line = 0, paragraph = 0;
+  const format = (value, hit) => formatLine(value, enabled && readings[line++], hit);
+  const header = `<header><h1>${format(book.title)}</h1><div>${format(book.author)}</div></header>`;
+  const content = book.sections.map((section, index) =>
+    (section.title ? `<h2 data-part="${index}">${format(section.title)}</h2>` : '') +
+    section.paragraphs.map(p => {
+      const hit = paragraph++ === searchHit?.index ? searchHit.query : null;
+      return `<p data-part="${index}">${format(p, hit)}</p>`;
+    }).join('')
+  ).join('');
+  const list = catalog(), next = list[list.indexOf(book) + 1];
+  $('#sutra').innerHTML = header + content + `
+    <div id="end"><img src="assets/lotus.svg" alt="">
+      <button data-anchor="0">回到經首</button>
+      ${next ? `<button data-open="${next.id}">下一部 ${icon('arrow')}</button>` : ''}
+    </div>`;
+}
 function openBook(book, auto = false, result = null, restart = false) {
   if (!book) return;
   if (modal.open) modal.close();
@@ -230,29 +282,14 @@ function openBook(book, auto = false, result = null, restart = false) {
   document.title = nameOf(book) + '｜如是我聞';
   $('.reading-title').textContent = nameOf(book);
   updateStar();
-  const content = book.sections.map((section, index) =>
-    (section.title ? `<h2 data-part="${index}">${text(section.title)}</h2>` : '') +
-    section.paragraphs.map(p => `<p data-part="${index}">${text(p)}</p>`).join('')
-  ).join('');
-  const list = catalog(), next = list[list.indexOf(book) + 1];
-  $('#sutra').innerHTML = `<header><h1>${text(book.title)}</h1><div>${text(book.author)}</div></header>
-    ${content}
-    <div id="end"><img src="assets/lotus.svg" alt="">
-      <button data-anchor="0">回到經首</button>
-      ${next ? `<button data-open="${next.id}">下一部 ${icon('arrow')}</button>` : ''}
-    </div>`;
+  searchHit = result;
+  drawPassage();
   anchors = [];
   readingIndex = savedAt = 0;
   measure();
-  if (result) {
-    const a = anchors.filter(a => a.node.tagName === 'P')[result.index];
-    const p = a.node, i = p.textContent.indexOf(result.query);
-    if (i >= 0) {
-      const body = p.textContent;
-      p.innerHTML = text(body.slice(0, i)) + '<mark>' + text(result.query) + '</mark>' + text(body.slice(i + result.query.length));
-      jump($('mark', p).offsetTop - viewer.clientHeight * .25);
-    }
-  } else restore(mark?.percent === 100 ? null : mark);
+  const hit = result && $('#sutra mark');
+  if (hit) jump(hit.offsetTop - viewer.clientHeight * .25);
+  else restore(mark?.percent === 100 ? null : mark);
   paintSpeed();
   showPlay();
   viewer.focus({preventScroll:true});
@@ -398,7 +435,8 @@ function settings() {
     return `<label class="check">${label}<input type="checkbox" data-check="${key}" ${prefs[key] ? 'checked' : ''}></label>`;
   }
   sheet('閱讀設定', `
-    <div class="sample">如是我聞</div>
+    <div class="sample">${sampleText()}</div>
+    ${check('zhuyin','顯示注音（四合經）')}
     <label class="size-label">字級<input id="size" type="range" min="18" max="48" step="1" value="${prefs.size}"><output>${prefs.size}</output></label>
     <h3>字體</h3>${choices('font', [['serif','明體'], ['sans','黑體'], ['kai','楷體']])}
     <h3>行距</h3>${choices('spacing', [[1.6,'緊密'], [1.95,'標準'], [2.35,'寬鬆']])}
@@ -422,10 +460,15 @@ function settings() {
     changePrefs();
   });
 }
+function sampleText() {
+  return formatLine('如是我聞', prefs.zhuyin && 'ㄖㄨˊ ㄕˋ ㄨㄛˇ ㄨㄣˊ');
+}
 function changePrefs() {
-  const mark = lastSnapshot;
+  const mark = current ? snapshot() : null;
   applySettings();
   save('settings', prefs);
+  if (modal.open && $('.sample', panel)) $('.sample', panel).innerHTML = sampleText();
+  if (current && !current.custom && reader.classList.contains('annotated') !== prefs.zhuyin) drawPassage();
   reflow(mark);
 }
 function contents() {
@@ -442,7 +485,8 @@ function contents() {
 }
 function about() {
   sheet('經文出處與版本', `<div class="prose">
-    <p>四篇依<a href="https://iherlu.art/?product=c098" target="_blank" rel="noopener">和裕文化《四合經》C098</a>的目錄順序編排，採用中文維基文庫公開古譯本。未附紙本注音、儀軌及附錄，分段、標點與用字可能有別。</p>
+    <p>四篇依<a href="https://iherlu.art/?product=c098" target="_blank" rel="noopener">和裕文化《四合經》C098</a>的目錄順序編排，採用中文維基文庫公開古譯本。未附紙本儀軌及附錄，分段、標點與用字可能有別。</p>
+    <p>注音參考<a href="https://a1.wisdomchild.art/books/wzbo/" target="_blank" rel="noopener">和裕公開試閱</a>的右側直排與可見字音，其他段落依國語及佛經讀誦資料整理。未能逐字核對全書，佛名、咒語及多音字可能因版本或傳承而異。</p>
     <p>以下連結可查看經文底本與貢獻者。</p>
     ${FOUR.map(b => `<a class="row-link" target="_blank" rel="noopener" href="${b.url}">${text(b.title)}${icon('arrow')}</a>`).join('')}
     <p>經文經分段、移除註記與少數校字，依 <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-SA 4.0</a> 分享。<a href="https://github.com/roger9677gmail/rushi-wowen/blob/main/data/FOUR-SOURCES.md" target="_blank" rel="noopener">整理及校訂說明</a></p>
@@ -557,6 +601,10 @@ function editBook(b) {
 
 const actions = {
   search, settings, contents, install, about,
+  zhuyin: () => {
+    prefs.zhuyin = !prefs.zhuyin;
+    changePrefs();
+  },
   add: () => editBook(),
   close: () => modal.close(),
   favorite: () => toggleStar(current),
