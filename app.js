@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.5.2';
+const APP_VERSION = '1.6.0';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -43,12 +43,12 @@ function save(key, value) {
   }
 }
 let toastTimer;
-function notify(message) {
+function notify(message, duration = 2200) {
   const note = $('#notice');
   note.textContent = message;
   note.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => note.hidden = true, 2200);
+  toastTimer = setTimeout(() => note.hidden = true, duration);
 }
 
 const defaults = { size: 26, speed: 10, spacing: 1.95, scheme: 'paper', font: 'serif', direction: 'horizontal', awake: true, continuous: false, zhuyin: false };
@@ -129,7 +129,8 @@ function applySettings() {
   const root = document.documentElement;
   vertical = prefs.direction === 'vertical';
   reader.classList.toggle('vertical', vertical);
-  $('#viewport').setAttribute('aria-label', vertical ? '直書經文，由右至左，點一下切換自動捲動' : '經文，點一下切換自動捲動');
+  viewer.setAttribute('aria-label', (vertical ? '直書經文，由右至左' : '橫書經文') +
+    '，點左側減速，右側加速，每次調整 0.1 倍，點中央暫停或繼續');
   applyReadingScheme(prefs.scheme);
   root.dataset.font = prefs.font;
   root.style.setProperty('--size', prefs.size + 'px');
@@ -732,7 +733,7 @@ function toggleFocus() {
   // Keeping the scroll range unchanged avoids skipping the final lines.
   viewer.style.setProperty('--extra-space', Math.max(0, extent() - previousHeight) + 'px');
   reflow(mark);
-  if (active) notify('輕點經文可暫停或繼續');
+  if (active) notify('左側減速・中央暫停或繼續・右側加速');
 }
 viewer.addEventListener('scroll', () => {
   if (playing || resizeFrame || sizeChanged()) return;
@@ -752,16 +753,54 @@ viewer.addEventListener('wheel', event => {
   }
 }, {passive:false});
 let press = null;
-viewer.addEventListener('pointerdown', e => {
-  press = { x: e.clientX, y: e.clientY, time: Date.now(), paused: playing };
-  if (playing) stop();
-});
-viewer.addEventListener('pointercancel', () => press = null);
-viewer.addEventListener('click', e => {
-  if (!press || e.target.closest('button') || window.getSelection()?.toString()) return;
-  const {x,y,time,paused} = press;
+function cancelReadingTap() {
+  if (!press) return;
   press = null;
-  if (!paused && Math.hypot(e.clientX-x, e.clientY-y) < 10 && Date.now()-time < 500) start();
+  if (playing) stop();
+}
+// Pause only for an actual drag or a centre tap. A speed tap must leave
+// the running animation and screen wake lock intact.
+viewer.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || e.button !== 0) return cancelReadingTap();
+  if (e.target.closest('button')) {
+    press = null;
+    if (playing) stop();
+    return;
+  }
+  press = { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp,
+    book: current, volume: readingVolume, playing };
+});
+viewer.addEventListener('pointermove', e => {
+  if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 10) {
+    cancelReadingTap();
+  }
+}, {passive:true});
+for (const type of ['pointercancel', 'pointerleave', 'contextmenu']) {
+  viewer.addEventListener(type, cancelReadingTap);
+}
+viewer.addEventListener('pointerup', e => {
+  const tap = press;
+  if (!tap || tap.id !== e.pointerId) return;
+  if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) >= 10 || e.timeStamp - tap.time >= 500 ||
+      e.target.closest('button') || window.getSelection()?.toString()) return cancelReadingTap();
+  press = null;
+  if (!current || modal.open || document.hidden || tap.book !== current ||
+      tap.volume !== readingVolume || tap.playing !== playing) return;
+
+  // Use physical left/right even when the text flows from right to left.
+  const bounds = viewer.getBoundingClientRect();
+  const x = (tap.x - bounds.left) / bounds.width;
+  const step = x < 1 / 3 ? -1 : x >= 2 / 3 ? 1 : 0;
+  const focus = reader.classList.contains('focus');
+  if (step) {
+    const previous = prefs.speed;
+    setSpeed(previous + step);
+    if (prefs.speed === previous) notify('已達' + (step < 0 ? '最低' : '最高') + $('#speed-label').textContent, 1100);
+    else if (focus) notify($('#speed-label').textContent, 950);
+  } else {
+    actions.play();
+    if (focus && playing !== tap.playing) notify(playing ? $('#speed-label').textContent : '已暫停', 950);
+  }
 });
 $('#progress').oninput = e => manualJump(maxScroll * e.target.value / 1000);
 $('#speed').oninput = e => setSpeed(+e.target.value);

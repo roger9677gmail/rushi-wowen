@@ -370,7 +370,7 @@ body.reading, body:has(dialog[open]) { overflow: hidden; }
 #toggle-zhuyin::after { content: ""; position: absolute; inset: 5px 0; border: 1px solid var(--line); border-radius: 10px; }
 #toggle-zhuyin[aria-pressed=true] { color: var(--red); }
 #toggle-zhuyin[aria-pressed=true]::after { background: currentColor; opacity: .12; border-color: currentColor; }
-#viewport { flex: 1; position: relative; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; outline: none; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+#viewport { flex: 1; position: relative; overflow: hidden auto; overflow-anchor: none; overscroll-behavior: contain; touch-action: manipulation; outline: none; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #sutra { margin: 0 auto; max-width: 860px; padding: clamp(28px,5vh,72px) 34px 40vh; font-family: var(--face); font-size: var(--size); line-height: var(--spacing); overflow-wrap: anywhere; letter-spacing: .055em; line-break: strict; }
 #sutra header { text-align: center; margin-bottom: 1.65em; }
 #sutra h1 { font-size: 1.4em; letter-spacing: .09em; line-height: 1.55; text-wrap: balance; }
@@ -590,6 +590,7 @@ textarea { display: block; resize: vertical; }
   font-size: 14px; letter-spacing: .04em; pointer-events: none;
 }
 .reading #notice { bottom: calc(150px + var(--safe-bottom)); }
+#reader.focus ~ #notice { bottom: calc(18px + var(--safe-bottom)); }
 
 @media (hover: hover) {
   .book-card:hover { box-shadow: 0 5px 15px #46260c0c; border-color: #bc9a70; }
