@@ -206,6 +206,7 @@ nav [aria-current=page]::after {
 .journal-summary dt { color: var(--muted); font-size: 13px; }
 .journal-summary dd { color: var(--red); margin: 0; font-size: 14px; line-height: 1.25; }
 .journal-summary b { font-size: 23px; font-weight: 600; }
+.journal-legacy { color: var(--muted); font-size: 13px; line-height: 1.6; margin: 0 5px 6px; }
 .journal-grid { display: grid; grid-template-columns: repeat(7,1fr); text-align: center; }
 .journal-grid > span { font-size: 14px; line-height: 32px; color: var(--muted); }
 .journal-grid button { min-height: 46px; border-radius: 12px; }

@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -1207,6 +1207,8 @@ function route() {
     initialPage = false;
   } else if (!b && current) leaveReader();
 }
+// Import the previous bookmarks before a direct reader link can replace one.
+journal.backfill(visits);
 applySettings();
 renderHome();
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';

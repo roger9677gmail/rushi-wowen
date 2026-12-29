@@ -21,7 +21,15 @@ def back(page):
 def readings(page, month):
     rows = page.evaluate("m => JSON.parse(localStorage.getItem('sutra.journal.' + m) || '[]')", month)
     assert len({row["id"] for row in rows}) == len(rows), rows
-    return [(row["day"], row["book"], row["ms"] / 60000) for row in sorted(rows, key=lambda r: r["start"])]
+    assert all((row["ms"] is None) == bool(row.get("legacy")) for row in rows), rows
+    return [(row["day"], row["book"], None if row["ms"] is None else row["ms"] / 60000)
+            for row in sorted(rows, key=lambda r: r["start"])]
+
+
+def check_summary(page, *metrics):
+    summary = "".join(page.locator(".journal-summary").inner_text().split())
+    assert all(metric in summary for metric in metrics), summary
+    assert not re.search("NaN|Infinity", page.locator(".journal").inner_html())
 
 
 def close_sheet(page, action):
@@ -37,16 +45,27 @@ def close_sheet(page, action):
 def check_journal(page):
     install(page)
     at(page, "2026-12-30T06:15")
-    # An older version retained only the latest position for each book.
-    page.evaluate("""localStorage.setItem('sutra.history', JSON.stringify({
-        medicine: {time: Date.now() - 3600000, index: 0, section: 0, percent: 17}
-    }))""")
+    # Recreate an older installation in this isolated browser context.
+    page.evaluate("""() => {
+        localStorage.setItem('sutra.history', JSON.stringify({
+            medicine: {time: +new Date(2026, 10, 30, 5, 15), index: 0, section: 0, percent: 17}
+        }));
+    }""")
     page.reload()
     assert page.evaluate("!!navigator.serviceWorker.controller")
     page.locator("[data-tab=history]").tap()
     expect(page.locator(".journal-entry")).to_have_count(0)
     expect(page.locator(".journal-book")).to_have_count(0)
     assert readings(page, "2026-12") == []
+    assert readings(page, "2026-11") == [("2026-11-30", "medicine", None)]
+    page.locator('[data-month="-1"]').tap()
+    check_summary(page, "1天", "1次", "1部", "未知")
+    expect(page.locator(".journal-entry")).to_contain_text("藥師")
+    expect(page.locator(".journal-entry")).to_contain_text("05:15")
+    for selector in (".journal-entry", ".journal-book", ".journal-daily .journal-heading"):
+        expect(page.locator(selector)).to_contain_text("未知")
+    expect(page.locator(".journal")).not_to_contain_text(re.compile(r"0\s*分鐘"))
+    print("  previous month's bookmark counted once with unknown duration OK")
     page.locator("nav [data-tab=library]").tap()
 
     open_book(page, "diamond")
@@ -100,6 +119,7 @@ def check_journal(page):
         ("2026-12-31", "lotus", 3),
     ]
     assert readings(page, "2027-01") == [("2027-01-01", "lotus", 2)]
+    assert readings(page, "2026-11") == [("2026-11-30", "medicine", None)]
     assert page.evaluate("JSON.parse(localStorage.getItem('sutra.history')).medicine.percent") == 17
     print("  offline reload, legacy progress, manual reading, playback, settings and background OK")
 
@@ -121,8 +141,7 @@ def check_journal(page):
     expect(morning).to_contain_text("06:30")
     expect(books).to_have_count(3)
     expect(books.filter(has_text="金剛")).to_contain_text(re.compile(r"3\s*次"))
-    summary = "".join(page.locator(".journal-summary").inner_text().split())
-    assert all(metric in summary for metric in ("2天", "5次", "3部", "18分鐘")), summary
+    check_summary(page, "2天", "5次", "3部", "18分鐘")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "journal overflow"
     page.locator('[data-day="2026-12-29"]').tap()
     expect(entries).to_have_count(0)
@@ -151,8 +170,7 @@ def check_journal(page):
     page.locator("[data-tab=history]").tap()
     expect(entries).to_have_count(2)
     expect(entries.filter(has_text="妙法蓮華經")).to_contain_text("卷第一、卷第二")
-    summary = "".join(page.locator(".journal-summary").inner_text().split())
-    assert "1小時2分" in summary, summary
+    check_summary(page, "1小時2分")
     print("  one session across volumes and hour formatting OK")
 
     page.locator("nav [data-tab=library]").tap()
@@ -177,9 +195,65 @@ def check_journal(page):
     print("  custom titles, deleted book history and offline persistence OK")
 
 
+def check_legacy(page):
+    install(page)
+    at(page, "2027-02-03T08:00")
+    # A 1.4.0 installation can have timed sessions and older bookmarks together.
+    page.evaluate("""() => {
+        const start = +new Date(2027, 1, 3, 6, 15);
+        const mark = {index: 0, section: 0, percent: 35};
+        localStorage.setItem('sutra.history', JSON.stringify({
+            diamond: {...mark, time: start + 10 * 60000},
+            amitabha: {...mark, time: start + 20 * 60000},
+            medicine: {...mark, time: +new Date(2027, 0, 31, 23, 35)}
+        }));
+        localStorage.setItem('sutra.journal.2027-02', JSON.stringify([{
+            id: 'timed', book: 'diamond', day: '2027-02-03', title: '金剛般若波羅蜜經',
+            start, end: start + 7 * 60000, startClock: '06:15:00', endClock: '06:22:00',
+            volume: '', ms: 7 * 60000
+        }]));
+        const earlier = +new Date(2027, 0, 30, 8, 0);
+        localStorage.setItem('sutra.journal.2027-01', JSON.stringify([{
+            id: 'earlier', book: 'medicine', day: '2027-01-30', title: '藥師琉璃光如來本願功德經',
+            start: earlier, end: earlier + 60000, startClock: '08:00:00', endClock: '08:01:00',
+            volume: '', ms: 60000
+        }]));
+    }""")
+    february = [("2027-02-03", "diamond", 7), ("2027-02-03", "amitabha", None)]
+    for _ in range(2):
+        page.reload()
+        assert readings(page, "2027-01") == [("2027-01-30", "medicine", 1), ("2027-01-31", "medicine", None)]
+        assert readings(page, "2027-02") == february
+    page.locator("nav [data-tab=history]").tap()
+    check_summary(page, "1天", "2次", "2部", "已知時長", "7分鐘")
+    entries = page.locator(".journal-entry")
+    expect(entries).to_have_count(2)
+    expect(entries.filter(has_text="金剛")).to_contain_text("06:22")
+    expect(entries.filter(has_text="阿彌陀")).to_contain_text("未知")
+    expect(page.locator(".journal-daily .journal-heading")).to_contain_text(re.compile(r"7\s*分鐘"))
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "mixed journal overflow"
+
+    # A fresh reading replaces the latest bookmark but must not replace the imported entry.
+    page.locator("nav [data-tab=library]").tap()
+    open_book(page, "amitabha")
+    at(page, "2027-02-03T08:05")
+    back(page)
+    page.reload()
+    assert readings(page, "2027-02") == february + [("2027-02-03", "amitabha", 5)]
+    page.locator("nav [data-tab=history]").tap()
+    check_summary(page, "1天", "3次", "2部", "12分鐘")
+    expect(entries.filter(has_text="06:35")).to_contain_text("未知")
+    expect(entries.filter(has_text="08:00")).to_contain_text("08:05")
+    book = page.locator(".journal-book").filter(has_text="阿彌陀")
+    expect(book).to_contain_text(re.compile(r"2\s*次"))
+    expect(book).to_contain_text(re.compile(r"5\s*分鐘"))
+    print("  same-day deduplication, offline reloads, mixed durations and rereads OK")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", choices=["chromium", "webkit", "both"], default="chromium")
     selected = parser.parse_args().browser
     for name in (["chromium", "webkit"] if selected == "both" else [selected]):
         run(name, check_journal)
+        run(name, check_legacy)
