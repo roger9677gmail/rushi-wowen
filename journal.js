@@ -20,7 +20,7 @@ const journal = (() => {
     const index = entries.findIndex(item => item.id === entry.id);
     if (index < 0) entries.push(entry);
     else entries[index] = entry;
-    save(monthKey(entry.day), entries);
+    return save(monthKey(entry.day), entries);
   }
 
   // Before v1.4.0 a bookmark held only the last saved instant for each book.
@@ -34,6 +34,8 @@ const journal = (() => {
       return months.get(key);
     }
     for (const [id, mark] of Object.entries(visits)) {
+      // An unfinished bookmark must never turn into a reading on reload.
+      if (mark?.percent !== 100 || mark.tracked) continue;
       const book = findBook(id);
       const time = mark?.time;
       if (!book || !Number.isFinite(time) || time <= 0) continue;
@@ -62,37 +64,39 @@ const journal = (() => {
     save('historyBackfilled', true);
   }
 
-  let entry = null, since = null, timer = null, reading = null;
-  function checkpoint() {
-    const now = Date.now();
-    // Split on local midnight, including changes of month, year or DST.
-    while (since !== null && since < now) {
-      const date = new Date(since);
-      const day = dateKey(date);
-      const midnight = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
-      const end = Math.min(now, midnight);
-      if (!entry || entry.day !== day) {
-        entry = {
-          id: since.toString(36) + '-' + Math.random().toString(36).slice(2),
-          day, book: reading.book, title: reading.title, volume: '', start: since,
-          startClock: clock(since, true), ms: 0
-        };
-      }
-      if (reading.volume && !entry.volume.split('、').includes(reading.volume)) {
-        entry.volume += (entry.volume ? '、' : '') + reading.volume;
-      }
-      entry.end = end;
-      // Keep the local time that was on the device, even when later viewed abroad.
-      entry.endClock = end === midnight ? '24:00:00' : clock(end, true);
-      entry.ms += end - since;
-      storeEntry(entry);
-      since = end;
-    }
+  // A book can take multiple visits or days. Only a completed reading belongs
+  // in the monthly journal. Save one independent draft per unfinished book.
+  const draftKey = id => 'unfinished.' + id;
+  let draft = null, since = null, timer = null, completed = false;
+  function discard(id) {
+    try { localStorage.removeItem('sutra.' + draftKey(id)); }
+    catch { /* Storage may be disabled. */ }
   }
-  function resume(book, volume) {
-    if (since !== null) return;
-    reading = { book: book.id, title: nameOf(book), volume: volume?.name || '' };
+  function begin(book) {
+    if (draft) return;
+    completed = false;
+    draft = read(draftKey(book.id)) || { book: book.id, volume: '', ms: 0 };
+    draft.title = nameOf(book);
+  }
+  function checkpoint() {
+    if (since === null) return;
+    const now = Date.now();
+    draft.ms += Math.max(0, now - since);
+    since = now;
+    save(draftKey(draft.book), draft);
+  }
+  function resume(volume) {
+    if (!draft || since !== null) return;
     since = Date.now();
+    if (!draft.id) {
+      draft.id = since.toString(36) + '-' + Math.random().toString(36).slice(2);
+      draft.start = since;
+      draft.startDay = dateKey(new Date(since));
+      draft.startClock = clock(since, true);
+    }
+    if (volume && !draft.volume.split('、').includes(volume.name)) {
+      draft.volume += (draft.volume ? '、' : '') + volume.name;
+    }
     timer = setInterval(checkpoint, 30000);
   }
   function pause() {
@@ -100,9 +104,24 @@ const journal = (() => {
     checkpoint();
     since = null;
   }
-  function finish() {
+  function close() {
     pause();
-    entry = reading = null;
+    draft = null;
+    completed = false;
+  }
+  function complete() {
+    if (!draft || since === null) return false;
+    const end = Date.now();
+    const entry = {
+      ...draft, completed: true, day: dateKey(new Date(end)), end, endClock: clock(end, true),
+      ms: draft.ms + Math.max(0, end - since)
+    };
+    if (!storeEntry(entry)) return false;
+    clearInterval(timer);
+    since = draft = null;
+    completed = true;
+    discard(entry.book);
+    return true;
   }
 
   function duration(ms) {
@@ -165,7 +184,8 @@ const journal = (() => {
     if (item.legacy) return '舊版補登 · ' + start.slice(0, 5);
     const end = item.endClock || clock(item.end, true);
     const length = start.slice(0, 5) === end.slice(0, 5) ? 8 : 5;
-    return start.slice(0, length) + ' – ' + end.slice(0, length);
+    const date = item.startDay && item.startDay !== item.day ? item.startDay.replaceAll('-', '/') + ' ' : '';
+    return date + start.slice(0, length) + ' – ' + end.slice(0, length);
   }
   function timeline(day, list, now) {
     const [year, month, date] = day.split('-').map(Number);
@@ -206,7 +226,7 @@ const journal = (() => {
     const now = dateKey(new Date());
     const chosen = selected || now;
     const [year, month] = chosen.split('-').map(Number);
-    const list = records(chosen).sort((a, b) => a.start - b.start);
+    const list = records(chosen).sort((a, b) => (a.end ?? a.start) - (b.end ?? b.start));
     const { days, books } = summarize(list);
     return `<section class="journal" aria-label="讀誦紀錄">
       <div class="journal-calendar">
@@ -223,7 +243,7 @@ const journal = (() => {
         ${timeline(chosen, days.get(chosen) || [], now)}
         ${breakdown(month, books)}
       </div>
-      <p class="journal-note">以經文在前景顯示的時間計算，查看選單時暫停。紀錄只保存在這台裝置。</p>
+      <p class="journal-note">讀到整部經的末尾才記一次。分次續讀會累計時長，計入讀完當天。紀錄只保存在這台裝置。</p>
     </section>`;
   }
   function select(button) {
@@ -244,5 +264,6 @@ const journal = (() => {
     $('.journal').outerHTML = render();
     if (focused) ($(focus) || $('[data-today]')).focus({preventScroll:true});
   }
-  return { backfill, clock, resume, pause, finish, render, select, today };
+  return { backfill, begin, resume, pause, close, complete, discard, render, select, today,
+    get completed() { return completed; } };
 })();

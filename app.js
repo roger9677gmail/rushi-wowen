@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.5.0';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -245,6 +245,9 @@ function measure() {
   textBlock = lineMemo = null;
   viewportSize = extent();
   maxScroll = Math.max(0, (vertical ? viewer.scrollWidth : viewer.scrollHeight) - viewportSize);
+  // A one-screen text has no scroll event to distinguish opening it from finishing.
+  $('#end [data-anchor]').textContent = !maxScroll && !readingVolume
+    ? '讀誦完畢' : readingVolume ? '回到卷首' : '回到經首';
   notesAt = -Infinity;
   const right = vertical ? passage.getBoundingClientRect().right : 0;
   endOffset = positionOf($('#end'), right);
@@ -367,7 +370,7 @@ function snapshot(distance = offset()) {
   while (readingIndex + 1 < anchors.length && anchors[readingIndex + 1].y <= y + 8) readingIndex++;
   const anchor = anchors[readingIndex];
   const height = (anchors[readingIndex + 1]?.y || endOffset) - anchor.y;
-  const fraction = maxScroll ? (y >= maxScroll - 1 ? 1 : y / maxScroll) : 0;
+  const fraction = maxScroll ? (y >= maxScroll - 1 && y > 0 ? 1 : y / maxScroll) : Number(journal.completed);
   const pct = fraction === 1 ? 100 : Math.min(99, Math.round(fraction * 100));
   const whole = readingVolume
     ? (readingVolume.start + readingVolume.words * fraction) / current.words : fraction;
@@ -375,7 +378,7 @@ function snapshot(distance = offset()) {
   return { index: readingIndex, ratio: (y - anchor.y) / Math.max(1, height), top: y < 1 && !pin, pin,
     vertical, annotatedSize,
     percent: whole === 1 ? 100 : Math.min(99, Math.round(whole * 100)),
-    volumePercent: pct, section: anchor.section, time: Date.now() };
+    volumePercent: pct, section: anchor.section, time: Date.now(), tracked: true };
 }
 function updatePosition(distance = offset(), advancing = false) {
   if (!current || !anchors.length) return;
@@ -388,7 +391,7 @@ function updatePosition(distance = offset(), advancing = false) {
   const aria = (readingVolume ? readingVolume.name + ' ' : '') + label;
   if (percentLabel.textContent !== label) percentLabel.textContent = label;
   if (progressBar.getAttribute('aria-valuetext') !== aria) progressBar.setAttribute('aria-valuetext', aria);
-  const value = maxScroll ? Math.round(distance / maxScroll * 1000) : 0;
+  const value = maxScroll ? Math.round(distance / maxScroll * 1000) : mark.volumePercent * 10;
   if (progressBar.valueAsNumber !== value) progressBar.value = value;
   if (progressBar.dataset.painted !== progressBar.value) {
     progressBar.dataset.painted = progressBar.value;
@@ -415,6 +418,27 @@ function jump(y, pin = null) {
   pos = at;
   lineMemo = pin ? {from:at, to:at + pin.gap, pin} : null;
   updatePosition(at);
+}
+function finishManually() {
+  if (!journal.complete()) return;
+  if (!maxScroll) updatePosition();
+  saveProgress(lastSnapshot);
+  notify('讀誦完畢，已記錄一次');
+}
+// Only reader actions can finish a book. Restoring a bookmark, a search hit
+// or a new layout uses jump() without recording a reading.
+function manualPosition() {
+  if (!current || document.hidden || modal.open || !lastSnapshot) return;
+  if (lastSnapshot.percent === 100) {
+    finishManually();
+  } else if (journal.completed && lastSnapshot.top && !readingVolume?.number) {
+    journal.begin(current);
+    resumeReading();
+  }
+}
+function manualJump(y) {
+  jump(y);
+  manualPosition();
 }
 function restore(mark) {
   const anchor = anchors[mark?.index];
@@ -543,13 +567,14 @@ async function openBook(book, auto = false, result = null, restart = false) {
     if (request !== pendingOpen) return;
   }
   if (modal.open) modal.close();
+  const changingBook = book !== current;
   if (!current) {
     homeY = window.scrollY;
     if (!fromRoute) history.pushState({reader:true}, '', '#read/' + book.id);
   } else {
-    if (book === current) journal.pause();
-    else journal.finish();
     stop();
+    if (changingBook) journal.close();
+    else journal.pause();
     history.replaceState(history.state, '', '#read/' + book.id);
   }
   const saved = visits[book.id];
@@ -557,6 +582,9 @@ async function openBook(book, auto = false, result = null, restart = false) {
   current = book;
   const section = book.sections[result?.section ?? mark?.section ?? 0];
   readingVolume = book.volumes?.[section?.volumeIndex || 0] || null;
+  if (changingBook || (journal.completed && !readingVolume?.number && result?.section === 0)) {
+    journal.begin(book);
+  }
   $('#notice').hidden = true;
   $('#home').hidden = true;
   reader.hidden = false;
@@ -581,8 +609,8 @@ async function openBook(book, auto = false, result = null, restart = false) {
   if (auto) start();
 }
 function leaveReader() {
-  journal.finish();
   stop();
+  journal.close();
   cancelAnimationFrame(resizeFrame);
   resizeFrame = 0;
   textBlock = lineMemo = null;
@@ -676,6 +704,7 @@ function advance(now) {
     openBook(current, true, {section: following.first});
     return;
   }
+  journal.complete();
   const list = catalog(), next = list[list.indexOf(current) + 1];
   if (prefs.continuous && next && collectionOf(current) === collectionOf(next)) {
     openBook(next, true, null, true);
@@ -686,8 +715,8 @@ function advance(now) {
 }
 function start() {
   if (!current || playing) return;
-  if (maxScroll < 1) return notify('已顯示全文');
-  if (offset() >= maxScroll - 1) jump(0);
+  if (maxScroll < 1) return notify(journal.completed ? '本次已記錄' : '讀完請點經末的「讀誦完畢」');
+  if (offset() >= maxScroll - 1) manualJump(0);
   pos = Math.max(0, offset());
   lastSeek = -1;
   playing = true;
@@ -707,7 +736,12 @@ function toggleFocus() {
   if (active) notify('輕點經文可暫停或繼續');
 }
 viewer.addEventListener('scroll', () => {
-  if (!playing && !resizeFrame && !sizeChanged()) updatePosition();
+  if (playing || resizeFrame || sizeChanged()) return;
+  const previous = lastSnapshot;
+  updatePosition();
+  if (previous && (previous.percent !== lastSnapshot.percent || previous.top !== lastSnapshot.top)) {
+    manualPosition();
+  }
 }, {passive:true});
 viewer.addEventListener('wheel', event => {
   if (event.ctrlKey) return;
@@ -730,7 +764,7 @@ viewer.addEventListener('click', e => {
   press = null;
   if (!paused && Math.hypot(e.clientX-x, e.clientY-y) < 10 && Date.now()-time < 500) start();
 });
-$('#progress').oninput = e => jump(maxScroll * e.target.value / 1000);
+$('#progress').oninput = e => manualJump(maxScroll * e.target.value / 1000);
 $('#speed').oninput = e => setSpeed(+e.target.value);
 function queueResize() {
   if (!current || resizeFrame || !sizeChanged()) return;
@@ -748,10 +782,10 @@ new ResizeObserver(queueResize).observe(viewer);
 document.fonts.ready.then(() => reflow());
 // Manual reading counts too. Stopping the scroller alone doesn't end a visit.
 function resumeReading() {
-  if (current && !modal.open && !document.hidden) journal.resume(current, readingVolume);
+  if (current && !modal.open && !document.hidden) journal.resume(readingVolume);
 }
 function hideReading() {
-  journal.finish();
+  journal.pause();
   stop();
 }
 document.addEventListener('visibilitychange', () => {
@@ -996,6 +1030,7 @@ function editBook(b) {
     if (!save('books',list)) { error.textContent = '裝置空間不足，尚未儲存。'; return; }
     personal = list;
     if (b && bodyOf(b) !== bodyOf(book)) {
+      journal.discard(id);
       delete visits[id];
       save('history', visits);
     }
@@ -1010,6 +1045,7 @@ function editBook(b) {
     if (!save('books', list)) return;
     personal = list;
     favorites.delete(b.id);
+    journal.discard(b.id);
     delete visits[b.id];
     save('history', visits);
     save('stars', [...favorites]);
@@ -1167,7 +1203,11 @@ document.addEventListener('click', e => {
   else if (d.partLink != null) openBook(current, false, { section: Number(d.partLink) });
   else if (d.anchor != null) {
     modal.close();
-    jump(Number(d.anchor));
+    if (!maxScroll && !readingVolume && button.closest('#end')) {
+      if (journal.completed) notify('本次已記錄');
+      else finishManually();
+    } else if (d.anchor === '0') manualJump(0);
+    else jump(Number(d.anchor));
   } else if (d.key) {
     prefs[d.key] = d.key === 'spacing' ? Number(d.value) : d.value;
     button.parentElement.querySelectorAll('button').forEach(el => el.setAttribute('aria-pressed', el === button));
@@ -1193,7 +1233,7 @@ document.addEventListener('keydown', e => {
       const step = prefs.size * prefs.spacing;
       const delta = {ArrowLeft:step, ArrowDown:step, ArrowRight:-step, ArrowUp:-step,
         PageDown:extent() - step, PageUp:step - extent(), Home:-maxScroll, End:maxScroll};
-      jump(offset() + delta[e.key]);
+      manualJump(offset() + delta[e.key]);
     }
   }
 });

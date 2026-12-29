@@ -79,6 +79,10 @@ def start_reading(page, server):
     page.locator('#editor input[type=text]').fill("自訂測試")
     page.locator("#editor textarea").fill("南無阿彌陀佛")
     page.locator('#editor [type=submit]').tap()
+    open_book(page, "amitabha")
+    page.locator("#progress").fill("1000")
+    page.locator("[data-action=back]").tap()
+    page.locator("#shelf").wait_for()
     open_book(page, "diamond")
     page.locator("#reader-star").tap()
     page.locator("#toggle-zhuyin").tap()
@@ -90,7 +94,7 @@ def start_reading(page, server):
         const key = Object.keys(localStorage).find(k => k.startsWith('sutra.journal.'));
         const entry = JSON.parse(localStorage.getItem(key))[0];
         sessionStorage.setItem('test.firstReading', JSON.stringify({key, entry}));
-        return entry.book === 'diamond' && entry.ms > 0;
+        return entry.book === 'amitabha' && entry.completed && entry.ms > 0;
     }""")
 
 
@@ -106,7 +110,8 @@ def check_restored(page, version):
     assert page.evaluate("JSON.parse(localStorage.getItem('sutra.books'))[0].sections[0].paragraphs[0]") == "南無阿彌陀佛"
     assert page.evaluate("""() => {
         const {key, entry} = JSON.parse(sessionStorage.getItem('test.firstReading'));
-        return JSON.parse(localStorage.getItem(key)).some(row => JSON.stringify(row) === JSON.stringify(entry));
+        return localStorage.getItem(key) === JSON.stringify([entry]) &&
+            !!localStorage.getItem('sutra.unfinished.diamond');
     }"""), "lost the original reading session after updating or offline reload"
     open_settings(page, version)
 
