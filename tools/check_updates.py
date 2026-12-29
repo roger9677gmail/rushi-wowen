@@ -86,6 +86,12 @@ def start_reading(page, server):
     page.locator("#progress").fill("400")
     expect_progress(page, 0.4)
     open_settings(page, CURRENT)
+    assert page.evaluate("""() => {
+        const key = Object.keys(localStorage).find(k => k.startsWith('sutra.journal.'));
+        const entry = JSON.parse(localStorage.getItem(key))[0];
+        sessionStorage.setItem('test.firstReading', JSON.stringify({key, entry}));
+        return entry.book === 'diamond' && entry.ms > 0;
+    }""")
 
 
 def check_restored(page, version):
@@ -98,6 +104,10 @@ def check_restored(page, version):
         expect(page.locator(control)).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#sutra")).to_contain_text("應化非真分第三十二")
     assert page.evaluate("JSON.parse(localStorage.getItem('sutra.books'))[0].sections[0].paragraphs[0]") == "南無阿彌陀佛"
+    assert page.evaluate("""() => {
+        const {key, entry} = JSON.parse(sessionStorage.getItem('test.firstReading'));
+        return JSON.parse(localStorage.getItem(key)).some(row => JSON.stringify(row) === JSON.stringify(entry));
+    }"""), "lost the original reading session after updating or offline reload"
     open_settings(page, version)
 
 

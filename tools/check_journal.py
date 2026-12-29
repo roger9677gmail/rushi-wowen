@@ -1,0 +1,185 @@
+"""Offline reading journal tests. Run python tools/check_journal.py --browser both."""
+
+import argparse
+import re
+
+from playwright.sync_api import expect
+
+from check_reader import install, open_book, run
+
+
+def at(page, local_time):
+    # Freeze wall time only, so taps, animations and native dialog events still run.
+    page.clock.set_fixed_time(local_time + ":00")
+
+
+def back(page):
+    page.locator("[data-action=back]").tap()
+    page.locator("#shelf").wait_for()
+
+
+def readings(page, month):
+    rows = page.evaluate("m => JSON.parse(localStorage.getItem('sutra.journal.' + m) || '[]')", month)
+    assert len({row["id"] for row in rows}) == len(rows), rows
+    return [(row["day"], row["book"], row["ms"] / 60000) for row in sorted(rows, key=lambda r: r["start"])]
+
+
+def close_sheet(page, action):
+    # The dialog's native close event can run after the tap has returned.
+    page.evaluate("""() => {
+        window.sheetClosed = new Promise(resolve =>
+            document.querySelector('#sheet').addEventListener('close', () => resolve(true), {once: true}));
+    }""")
+    action()
+    page.wait_for_function("window.sheetClosed")
+
+
+def check_journal(page):
+    install(page)
+    at(page, "2026-12-30T06:15")
+    # An older version retained only the latest position for each book.
+    page.evaluate("""localStorage.setItem('sutra.history', JSON.stringify({
+        medicine: {time: Date.now() - 3600000, index: 0, section: 0, percent: 17}
+    }))""")
+    page.reload()
+    assert page.evaluate("!!navigator.serviceWorker.controller")
+    page.locator("[data-tab=history]").tap()
+    expect(page.locator(".journal-entry")).to_have_count(0)
+    expect(page.locator(".journal-book")).to_have_count(0)
+    assert readings(page, "2026-12") == []
+    page.locator("nav [data-tab=library]").tap()
+
+    open_book(page, "diamond")
+    at(page, "2026-12-30T06:16")
+    play = page.locator("#play")
+    play.tap()
+    expect(play).to_have_attribute("aria-pressed", "true")
+    at(page, "2026-12-30T06:18")
+    play.tap()
+    expect(play).to_have_attribute("aria-pressed", "false")
+    at(page, "2026-12-30T06:20")
+    page.locator("#reader [data-action=settings]").tap()
+    at(page, "2026-12-30T06:28")
+    close_sheet(page, page.locator("#sheet header [data-action=close]").tap)
+    at(page, "2026-12-30T06:30")
+    back(page)
+    assert readings(page, "2026-12") == [("2026-12-30", "diamond", 7)]
+
+    at(page, "2026-12-30T20:00")
+    open_book(page, "diamond")
+    at(page, "2026-12-30T20:02")
+    # Both lifecycle notifications may fire when the reader leaves the foreground.
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+        Object.defineProperty(document, 'visibilityState', {value: 'hidden', configurable: true});
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('pagehide'));
+    }""")
+    at(page, "2026-12-30T20:06")
+    page.evaluate("""() => {
+        delete document.hidden;
+        delete document.visibilityState;
+        window.dispatchEvent(new Event('pageshow'));
+        document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    at(page, "2026-12-30T20:07")
+    back(page)
+    at(page, "2026-12-30T21:10")
+    open_book(page, "amitabha")
+    at(page, "2026-12-30T21:15")
+    back(page)
+
+    at(page, "2026-12-31T23:57")
+    open_book(page, "lotus")
+    at(page, "2027-01-01T00:02")
+    back(page)
+    page.reload()
+    assert readings(page, "2026-12") == [
+        ("2026-12-30", "diamond", 7), ("2026-12-30", "diamond", 2),
+        ("2026-12-30", "diamond", 1), ("2026-12-30", "amitabha", 5),
+        ("2026-12-31", "lotus", 3),
+    ]
+    assert readings(page, "2027-01") == [("2027-01-01", "lotus", 2)]
+    assert page.evaluate("JSON.parse(localStorage.getItem('sutra.history')).medicine.percent") == 17
+    print("  offline reload, legacy progress, manual reading, playback, settings and background OK")
+
+    page.locator("[data-tab=history]").tap()
+    entries = page.locator(".journal-entry")
+    books = page.locator(".journal-book")
+    expect(entries).to_have_count(1)
+    expect(entries).to_contain_text("普門品")
+    expect(books).to_have_count(1)
+    page.locator('[data-month="-1"]').tap()
+    expect(entries).to_contain_text("23:57")
+    expect(entries).to_contain_text("24:00")
+    page.locator('[data-day="2026-12-30"]').tap()
+    expect(entries).to_have_count(4)
+    expect(entries.filter(has_text="金剛")).to_have_count(3)
+    expect(entries.filter(has_text="阿彌陀")).to_contain_text("21:10")
+    morning = entries.filter(has_text="06:15")
+    expect(morning).to_contain_text("金剛")
+    expect(morning).to_contain_text("06:30")
+    expect(books).to_have_count(3)
+    expect(books.filter(has_text="金剛")).to_contain_text(re.compile(r"3\s*次"))
+    summary = "".join(page.locator(".journal-summary").inner_text().split())
+    assert all(metric in summary for metric in ("2天", "5次", "3部", "18分鐘")), summary
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "journal overflow"
+    page.locator('[data-day="2026-12-29"]').tap()
+    expect(entries).to_have_count(0)
+    expect(books).to_have_count(3)
+    page.locator('[data-month="1"]').tap()
+    expect(books).to_have_count(1)
+    page.locator('[data-month="-1"]').tap()
+    page.locator("[data-today]").tap()
+    expect(entries).to_have_count(1)
+    expect(entries).to_contain_text("00:02")
+    print("  local midnight, year change, daily times, monthly overview and per-book totals OK")
+
+    page.locator("nav [data-tab=library]").tap()
+    at(page, "2027-01-01T09:00")
+    page.locator('.book-card [data-open="fahua"]').tap()
+    expect(page.locator("#chapter-name")).to_contain_text("卷第一")
+    at(page, "2027-01-01T09:30")
+    page.locator("#chapter-name").tap()
+    close_sheet(page, lambda: page.locator("#volume-select").select_option(index=1))
+    expect(page.locator("#chapter-name")).to_contain_text("卷第二")
+    at(page, "2027-01-01T10:00")
+    back(page)
+    assert readings(page, "2027-01") == [
+        ("2027-01-01", "lotus", 2), ("2027-01-01", "fahua", 60),
+    ]
+    page.locator("[data-tab=history]").tap()
+    expect(entries).to_have_count(2)
+    expect(entries.filter(has_text="妙法蓮華經")).to_contain_text("卷第一、卷第二")
+    summary = "".join(page.locator(".journal-summary").inner_text().split())
+    assert "1小時2分" in summary, summary
+    print("  one session across volumes and hour formatting OK")
+
+    page.locator("nav [data-tab=library]").tap()
+    page.locator("[data-action=add]").tap()
+    title = "自訂 <b>經名</b> & 測試"
+    page.locator("#editor input[type=text]").fill(title)
+    page.locator("#editor textarea").fill("南無阿彌陀佛")
+    page.locator("#editor [type=submit]").tap()
+    page.locator('.book-card [data-open^="local-"]').tap()
+    page.locator("#sutra").wait_for()
+    at(page, "2027-01-01T10:04")
+    back(page)
+    page.locator("[data-edit]").tap()
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#editor .remove").tap()
+    page.reload()
+    page.locator("[data-tab=history]").tap()
+    expect(entries).to_have_count(3)
+    expect(entries.filter(has_text=title)).to_contain_text("10:04")
+    expect(books.filter(has_text=title)).to_contain_text(re.compile(r"4\s*分鐘"))
+    expect(page.locator(".journal-entry b")).to_have_count(0)
+    print("  custom titles, deleted book history and offline persistence OK")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser", choices=["chromium", "webkit", "both"], default="chromium")
+    selected = parser.parse_args().browser
+    for name in (["chromium", "webkit"] if selected == "both" else [selected]):
+        run(name, check_journal)

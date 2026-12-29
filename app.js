@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.3.5';
+const APP_VERSION = '1.4.0';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -160,7 +160,7 @@ function renderCard(b) {
   const count = sizeOf(b);
   const visit = visits[b.id];
   const progress = visit?.percent || 0;
-  const date = tab === 'history' ? new Date(visit.time).toLocaleDateString('zh-TW') : '';
+  const date = tab === 'history' ? new Date(visit.time).toLocaleDateString('zh-TW') + ' ' + journal.clock(visit.time) : '';
   const desc = date || (b.volumes ? b.volumes.length + ' 卷' : count.toLocaleString('zh-TW') + ' 字');
   const info = progress === 100 ? '已讀畢' : b.volumes && visit ? b.sections[visit.section].volume
     : progress ? '已讀 ' + progress + '%' : b.volumes ? count.toLocaleString('zh-TW') + ' 字'
@@ -189,17 +189,16 @@ function group(title, books, allowAdd = false) {
   </section>`;
 }
 function renderHome() {
-  const favoritesTab = tab === 'favorites';
-  const books = favoritesTab ? catalog().filter(b => favorites.has(b.id)) : historyBooks();
-  const title = favoritesTab ? '我的收藏' : '讀誦紀錄';
-  const empty = `<div class="empty">${icon(favoritesTab ? 'star' : 'history')}
-    <p>${favoritesTab ? '點按經名旁的星號，就能在這裡找到常讀的經文。' : '開始讀誦後，這裡會記下每部經的上次進度。'}</p>
+  const books = tab === 'favorites' ? catalog().filter(b => favorites.has(b.id)) : historyBooks();
+  const empty = `<div class="empty">${icon('star')}
+    <p>點按經名旁的星號，就能在這裡找到常讀的經文。</p>
     <button class="primary" data-tab="library">回到經藏</button></div>`;
   $('#shelf').innerHTML = (tab === 'library'
     ? renderHero() + group('四合經', FOUR, true) + (singles.length ? group('單行經典', singles) : '')
       + (longBooks.length ? group('長篇經典', longBooks) : '')
       + (personal.length ? group('自訂經文', personal) : '')
-    : group(title, books) + (books.length ? '' : empty))
+    : tab === 'history' ? journal.render() + (books.length ? group('最近進度', books) : '')
+    : group('我的收藏', books) + (books.length ? '' : empty))
     + `<footer><button data-action="about">經文出處</button><i></i><button data-action="install">加入主畫面</button></footer>`;
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
 }
@@ -547,6 +546,8 @@ async function openBook(book, auto = false, result = null, restart = false) {
     homeY = window.scrollY;
     if (!fromRoute) history.pushState({reader:true}, '', '#read/' + book.id);
   } else {
+    if (book === current) journal.pause();
+    else journal.finish();
     stop();
     history.replaceState(history.state, '', '#read/' + book.id);
   }
@@ -575,9 +576,11 @@ async function openBook(book, auto = false, result = null, restart = false) {
   paintSpeed();
   showPlay();
   viewer.focus({preventScroll:true});
+  resumeReading();
   if (auto) start();
 }
 function leaveReader() {
+  journal.finish();
   stop();
   cancelAnimationFrame(resizeFrame);
   resizeFrame = 0;
@@ -742,11 +745,28 @@ window.addEventListener('orientationchange', queueResize);
 // The safe-area insets and controls can settle after the window resize.
 new ResizeObserver(queueResize).observe(viewer);
 document.fonts.ready.then(() => reflow());
-document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
-window.addEventListener('pagehide', stop);
+// Manual reading counts too. Stopping the scroller alone doesn't end a visit.
+function resumeReading() {
+  if (current && !modal.open && !document.hidden) journal.resume(current, readingVolume);
+}
+function hideReading() {
+  journal.finish();
+  stop();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hideReading();
+  else {
+    resumeReading();
+    if (!current && tab === 'history') renderHome();
+  }
+});
+window.addEventListener('pagehide', hideReading);
+window.addEventListener('pageshow', resumeReading);
+modal.addEventListener('close', resumeReading);
 
 // Dialogs are native so that keyboard focus and VoiceOver stay in the sheet.
 function sheet(title, markup) {
+  journal.pause();
   if (playing) stop();
   $('#modal-title').textContent = title;
   panel.innerHTML = markup;
@@ -984,7 +1004,7 @@ function editBook(b) {
     notify('已儲存經文');
   };
   if (b) $('.remove').onclick = () => {
-    if (!confirm('確定要刪除《' + b.title + '》及其讀誦進度嗎？')) return;
+    if (!confirm('確定要刪除《' + b.title + '》及其讀誦進度嗎？過去的讀誦紀錄仍會保留經名和時間。')) return;
     const list = personal.filter(x => x.id !== b.id);
     if (!save('books', list)) return;
     personal = list;
@@ -1131,8 +1151,11 @@ document.addEventListener('click', e => {
   const d = button.dataset;
   if (d.tab) {
     tab = d.tab;
+    if (tab === 'history') journal.today();
     renderHome();
     window.scrollTo(0,0);
+  } else if (d.day || d.month || d.today != null) {
+    journal.select(button);
   } else if (d.open) {
     const result = d.section == null ? null : { section: Number(d.section),
       index: Number(d.match), query: $('#query').value.trim() };

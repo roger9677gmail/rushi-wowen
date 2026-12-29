@@ -16,7 +16,7 @@
 
 ## 更新 App
 
-連上網路後，在經藏或讀誦畫面點右上角齒輪，再點「檢查更新」。有新版時會下載程式和離線經文，完成後自動重新開啟，保留這部裝置上的讀誦進度、設定、收藏和自訂經文。下載途中若關閉設定，可以稍後再點「套用更新」。下載失敗時可繼續使用原版。
+連上網路後，在經藏或讀誦畫面點右上角齒輪，再點「檢查更新」。有新版時會下載程式和離線經文，完成後自動重新開啟，保留這部裝置上的讀誦紀錄、進度、設定、收藏和自訂經文。下載途中若關閉設定，可以稍後再點「套用更新」。下載失敗時可繼續使用原版。
 
 此按鈕從 v1.2.0 開始提供。舊版使用者請先連網開啟 App，等待下載後完全關閉再重開。請保留網站資料，以免遺失讀誦紀錄和自訂經文。
 
@@ -31,6 +31,13 @@
 - 在九部內建經文的閱讀頁點右上角「注音」即可顯示或隱藏每個字右側的直排注音。也可以在「閱讀設定」裡切換並預覽。初次使用預設關閉，之後會記住選擇，離線同樣可用。自行新增的經文不會自動標音。
 - 讀誦時由使用者自行出聲，App 不播放人聲。
 - 用「新增經文」貼上內文或匯入 UTF-8 純文字檔。個人新增的經文、收藏、進度及設定僅儲存在目前裝置的瀏覽器中，不會上傳。Safari 與主畫面 App 的儲存空間可能分開，建議先安裝再匯入，並自行保留原稿。
+
+## 讀誦紀錄
+
+- 點「讀誦紀錄」查看當月日曆。圓點代表當天有讀誦，點日期可看每次讀誦的經名、起訖時間和時長。長篇經典另列出當次讀過的卷別。
+- 用月份兩側的箭頭切換月份，點「今天」回到當日。日曆上方顯示整月的讀誦天數、次數、經典部數與總時長。下方的月統計依時長排列，列出各部經的次數和時長。
+- 讀誦時間依經文顯示在前景的時間估算，手動閱讀、暫停捲動及同經換卷都算同一次，開啟設定或目錄期間暫停計時。離開經文、換經或切到背景會結束當次紀錄。跨午夜依當地日期分成兩筆，每天各計一次。次數代表讀誦時段，不代表讀完整部經的遍數。
+- 從 v1.4.0 起逐次記錄，舊版保留的最後位置仍可從「最近進度」接續。紀錄可離線使用，只存於目前裝置的瀏覽器或主畫面 App。刪除自訂經文後，歷史紀錄會保留當時的經名和讀誦時間。清除網站資料會一併移除紀錄。
 
 ## 經文與美術
 
@@ -60,6 +67,7 @@
 - 長篇經典另需 `requests`、`beautifulsoup4`、`lxml`。依序執行 `python tools/build_fahua_golden.py`、`python tools/build_huayan.py`、`python tools/build_canon.py`，生成 `data/canon-index.js`、`data/canon.js` 與 `data/canon-zhuyin.js`。首頁先載入長經目錄，全文和注音由離線快取保存，搜尋時讀取全文，開經時讀入注音資料。畫面只排入當卷內容，並預先顯示相鄰段落的注音。
 - 要更新罕用字，將 [NotoSerifCJKtc-Regular.otf](https://github.com/notofonts/noto-cjk/tree/main/Serif/OTF/TraditionalChinese) 和 [HanaMinB.ttf](https://github.com/googlefonts/chinese/tree/gh-pages/fonts/HanaMin) 放入 `work/`。重建主字型後執行 `python tools/font_supplement.py`，依輸出的碼位更新 `style.css` 的字型範圍。
 - 安裝 Python Playwright 及 Chromium、WebKit，執行 `python tools/check_reader.py --browser both` 以檢查手機版、離線重載、讀誦速度與進度恢復。
+- 執行 `python tools/check_journal.py --browser both`，檢查讀誦計時、背景切換、跨日換月、每日明細、每部經統計、長經換卷和自訂經文。
 - 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。
 - 執行 `python tools/check_rotation.py --browser both`，比對手機直放和橫放前後的經文字元位置，涵蓋橫書、直書、注音、播放中及卷末。
 - 執行 `python tools/check_font_size.py --browser both`，檢查手機版開啟注音後，橫書與直書調整字級時的首字、注音、聲調、離線續讀和卷末位置。

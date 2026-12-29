@@ -1,10 +1,10 @@
 'use strict';
 
 const prefix = 'rushi-wowen-';
-const APP_VERSION = '1.3.5';
+const APP_VERSION = '1.4.0';
 const version = prefix + APP_VERSION;
 const files = [
-  './', './index.html', './style.css', './app.js', './manifest.webmanifest',
+  './', './index.html', './style.css', './journal.js', './app.js', './manifest.webmanifest',
   './data/four.js', './data/zhuyin.js', './data/FOUR-SOURCES.md', './data/pypinyin-LICENSE.txt',
   './data/more.js', './data/MORE-SOURCES.md', './assets/more-covers.webp',
   './data/canon-index.js', './data/canon.js', './data/canon-zhuyin.js', './assets/canon-covers.webp',
