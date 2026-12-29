@@ -54,6 +54,8 @@ def check_journal(page):
     page.reload()
     assert page.evaluate("!!navigator.serviceWorker.controller")
     page.locator("[data-tab=history]").tap()
+    expect(page.locator("#shelf")).not_to_contain_text("最近進度")
+    expect(page.locator("#shelf .book-card")).to_have_count(0)
     expect(page.locator(".journal-entry")).to_have_count(0)
     expect(page.locator(".journal-book")).to_have_count(0)
     assert readings(page, "2026-12") == []
@@ -67,6 +69,7 @@ def check_journal(page):
     expect(page.locator(".journal")).not_to_contain_text(re.compile(r"0\s*分鐘"))
     print("  previous month's bookmark counted once with unknown duration OK")
     page.locator("nav [data-tab=library]").tap()
+    expect(page.locator('.hero [data-start="medicine"]')).to_contain_text("繼續讀誦")
 
     open_book(page, "diamond")
     at(page, "2026-12-30T06:16")
@@ -242,6 +245,7 @@ def check_legacy(page):
     assert readings(page, "2027-02") == february + [("2027-02-03", "amitabha", 5)]
     page.locator("nav [data-tab=history]").tap()
     check_summary(page, "1天", "3次", "2部", "12分鐘")
+    expect(page.locator("#shelf .book-card")).to_have_count(0)
     expect(entries.filter(has_text="06:35")).to_contain_text("未知")
     expect(entries.filter(has_text="08:00")).to_contain_text("08:05")
     book = page.locator(".journal-book").filter(has_text="阿彌陀")

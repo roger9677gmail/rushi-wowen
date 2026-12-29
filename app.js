@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -160,8 +160,7 @@ function renderCard(b) {
   const count = sizeOf(b);
   const visit = visits[b.id];
   const progress = visit?.percent || 0;
-  const date = tab === 'history' ? new Date(visit.time).toLocaleDateString('zh-TW') + ' ' + journal.clock(visit.time) : '';
-  const desc = date || (b.volumes ? b.volumes.length + ' 卷' : count.toLocaleString('zh-TW') + ' 字');
+  const desc = b.volumes ? b.volumes.length + ' 卷' : count.toLocaleString('zh-TW') + ' 字';
   const info = progress === 100 ? '已讀畢' : b.volumes && visit ? b.sections[visit.section].volume
     : progress ? '已讀 ' + progress + '%' : b.volumes ? count.toLocaleString('zh-TW') + ' 字'
     : '約 ' + Math.max(1, Math.round(count / 180)) + ' 分鐘';
@@ -188,17 +187,19 @@ function group(title, books, allowAdd = false) {
     <div class="cards">${books.map(renderCard).join('')}</div>
   </section>`;
 }
-function renderHome() {
-  const books = tab === 'favorites' ? catalog().filter(b => favorites.has(b.id)) : historyBooks();
+function renderFavorites() {
+  const books = catalog().filter(b => favorites.has(b.id));
   const empty = `<div class="empty">${icon('star')}
     <p>點按經名旁的星號，就能在這裡找到常讀的經文。</p>
     <button class="primary" data-tab="library">回到經藏</button></div>`;
+  return group('我的收藏', books) + (books.length ? '' : empty);
+}
+function renderHome() {
   $('#shelf').innerHTML = (tab === 'library'
     ? renderHero() + group('四合經', FOUR, true) + (singles.length ? group('單行經典', singles) : '')
       + (longBooks.length ? group('長篇經典', longBooks) : '')
       + (personal.length ? group('自訂經文', personal) : '')
-    : tab === 'history' ? journal.render() + (books.length ? group('最近進度', books) : '')
-    : group('我的收藏', books) + (books.length ? '' : empty))
+    : tab === 'history' ? journal.render() : renderFavorites())
     + `<footer><button data-action="about">經文出處</button><i></i><button data-action="install">加入主畫面</button></footer>`;
   document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
 }
