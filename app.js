@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -130,11 +130,10 @@ function applySettings() {
   vertical = prefs.direction === 'vertical';
   reader.classList.toggle('vertical', vertical);
   $('#viewport').setAttribute('aria-label', vertical ? '直書經文，由右至左，點一下切換自動捲動' : '經文，點一下切換自動捲動');
-  root.dataset.scheme = prefs.scheme;
+  applyReadingScheme(prefs.scheme);
   root.dataset.font = prefs.font;
   root.style.setProperty('--size', prefs.size + 'px');
   root.style.setProperty('--spacing', prefs.spacing);
-  $('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--paper').trim();
 }
 function renderHero() {
   const last = historyBooks()[0];

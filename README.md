@@ -27,6 +27,7 @@
 - 輕點經文可暫停或繼續，手動滑動會暫停。以滑桿或加減按鈕在 0.2 至 4 倍速間調整。1 倍速按每分鐘約 180 字估算，分段與字級會影響實際速度。
 - 點目錄或進度條旁的篇名可跳至各分或段落。《普賢行願品》可以直接跳至十大願、受持功德或偈頌。《地藏菩薩本願經》分上、中、下三卷，共十三品。點右下的展開圖示進入專注模式，右上可返回。離開 App 或切到背景時會暫停。
 - 閱讀設定可調字體、字級、行距及配色。開啟自動接續可依經集順序讀下一部。保持螢幕常亮須瀏覽器支援，低耗電模式可能會限制此功能。
+- 在「閱讀配色」選「夜間」，App 會將時間和電量所在的頂端區域設為黑色，重開時沿用上次的配色。切回「宣紙」或「白瓷」時一併恢復淺色。iPhone 系統狀態列的實際顯示由 [iOS 和 WebKit](https://bugs.webkit.org/show_bug.cgi?id=317153#c2) 控制。
 - 「長篇經典」每次只顯示一卷。點目錄可選卷、切換上下卷或直接跳至指定品。自動捲動至卷末會接著讀下一卷。畫面下方的進度條代表本卷，經藏首頁顯示整部經的進度。
 - 在九部內建經文的閱讀頁點右上角「注音」即可顯示或隱藏每個字右側的直排注音。也可以在「閱讀設定」裡切換並預覽。初次使用預設關閉，之後會記住選擇，離線同樣可用。自行新增的經文不會自動標音。
 - 讀誦時由使用者自行出聲，App 不播放人聲。
@@ -70,6 +71,7 @@
 - 長篇經典另需 `requests`、`beautifulsoup4`、`lxml`。依序執行 `python tools/build_fahua_golden.py`、`python tools/build_huayan.py`、`python tools/build_canon.py`，生成 `data/canon-index.js`、`data/canon.js` 與 `data/canon-zhuyin.js`。首頁先載入長經目錄，全文和注音由離線快取保存，搜尋時讀取全文，開經時讀入注音資料。畫面只排入當卷內容，並預先顯示相鄰段落的注音。
 - 要更新罕用字，將 [NotoSerifCJKtc-Regular.otf](https://github.com/notofonts/noto-cjk/tree/main/Serif/OTF/TraditionalChinese) 和 [HanaMinB.ttf](https://github.com/googlefonts/chinese/tree/gh-pages/fonts/HanaMin) 放入 `work/`。重建主字型後執行 `python tools/font_supplement.py`，依輸出的碼位更新 `style.css` 的字型範圍。
 - 安裝 Python Playwright 及 Chromium、WebKit，執行 `python tools/check_reader.py --browser both` 以檢查手機版、離線重載、讀誦速度與進度恢復。
+- 執行 `python tools/check_status_bar.py --browser both`，模擬手機上方安全區域，檢查經藏、讀誦、專注模式、離線重開及橫直切換時的頂端配色。系統時鐘和圖示需用 iPhone 實機確認。
 - 執行 `python tools/check_journal.py --browser both`，檢查讀誦計時、背景切換、跨日換月、每日明細、每部經統計、長經換卷和自訂經文。
 - 執行 `python tools/check_completion.py --browser both`，檢查離線續讀、橫書與直書捲至經末、重讀、跨卷及避免重複計次。
 - 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。

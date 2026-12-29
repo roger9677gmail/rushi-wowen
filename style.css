@@ -18,6 +18,7 @@
 }
 :root {
   --paper: #faf7f0;
+  --status-bar: var(--paper);
   --surface: #fffdf8;
   --ink: #32271f;
   --muted: #786c60;
@@ -47,6 +48,7 @@
 :root[data-scheme="night"] {
   color-scheme: dark;
   --paper: #1f211f;
+  --status-bar: #000000;
   --surface: #2a2c28;
   --line: #484841;
   --soft: #353630;
@@ -60,7 +62,21 @@
 :root[data-font="sans"] { --face: var(--sans); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { background: var(--paper); -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; }
+/* iOS may use the page background outside the viewport. Keep the reading
+   surface independent, and cover only the exposed safe area while scrolling. */
+html,body { background-color: var(--status-bar); }
+#home,#reader { background-color: var(--paper); }
+#home { min-height: 100vh; min-height: 100dvh; }
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--safe-top);
+  background-color: var(--status-bar);
+  pointer-events: none;
+  z-index: 20;
+}
 body { margin: 0; color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; }
 h1,h2,h3,p { margin: 0; }
 h1,h2,.brand,.details strong,.reading-title { font-family: var(--serif); }
@@ -512,6 +528,7 @@ mark { color: inherit; background: #d9a03f60; border-radius: 4px; }
 }
 #sheet[open] { display: flex; flex-direction: column; }
 #sheet::backdrop { background: #241b165c; }
+[data-scheme=night] #sheet::backdrop { background: #0006; }
 #sheet > header { padding: 12px 14px 12px 24px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--line); }
 #modal-title { font-size: 22px; }
 #panel { padding: 20px 24px 26px; overflow: auto; overscroll-behavior: contain; }

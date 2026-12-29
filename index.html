@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#faf7f0">
+  <meta name="color-scheme" content="light">
   <meta name="description" content="在如是我聞讀誦法華經、華嚴經、金光明經、四合經、普賢行願品與地藏經。支援注音、自動捲動與離線接續讀誦。">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -15,6 +16,24 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="preload" as="font" type="font/woff2" href="assets/sutra.woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Restore the status bar before the deferred scripture files are loaded.
+    function applyReadingScheme(scheme) {
+      const root = document.documentElement;
+      if (root.dataset.scheme === scheme) return;
+      root.dataset.scheme = scheme;
+      const night = scheme === 'night';
+      document.querySelector('meta[name=color-scheme]').content = night ? 'dark' : 'light';
+      document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]').content = night ? 'black' : 'default';
+      document.querySelector('meta[name=theme-color]').content =
+        getComputedStyle(root).getPropertyValue('--status-bar').trim();
+    }
+    try {
+      applyReadingScheme(JSON.parse(localStorage.getItem('sutra.settings'))?.scheme || 'paper');
+    } catch {
+      applyReadingScheme('paper');
+    }
+  </script>
   <script defer src="data/four.js"></script>
   <script defer src="data/more.js"></script>
   <script defer src="data/canon-index.js"></script>
