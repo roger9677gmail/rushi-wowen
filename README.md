@@ -70,6 +70,7 @@
 - 安裝 Python Playwright 及 Chromium、WebKit，執行 `python tools/check_reader.py --browser both` 以檢查手機版、離線重載、讀誦速度與進度恢復。
 - 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。
 - 執行 `python tools/check_rotation.py --browser both`，比對手機直放和橫放前後的經文字元位置，涵蓋橫書、直書、注音、播放中及卷末。
+- 執行 `python tools/check_font_size.py --browser both`，檢查手機版開啟注音後，橫書與直書調整字級時的首字、注音、聲調、離線續讀和卷末位置。
 - 執行 `python tools/check_ipad2_rotation.py --browser both`，比對 iPad 2 輕量版離線旋轉前後的首字，確認橫書、直書、注音、播放中、卷末及重新開經的位置。
 - 執行 `python tools/check_ipad2_font_size.py --browser both`，檢查 iPad 2 輕量版橫書與直書開啟注音後，反覆放大與縮小字級時的首字、注音和聲調，並測試卷末、離線重開及繼續捲動。
 - 執行 `python tools/check_ipad2_scrolling.py --browser both` 檢查輕量版 4 倍速離線讀誦的行距、文字連續性、捲動方向及可見行是否重排。模擬瀏覽器的測試無法取代舊 iPad 實機的畫面檢查。

@@ -354,7 +354,8 @@ input#progress { --diameter: 12px; }
   max-width: none;
   height: 100%;
   margin: 0;
-  padding: 22px clamp(20px,5vw,62px) 22px 35vw;
+  /* Keep the final column and its notes beside the 124px end controls. */
+  padding: 22px clamp(20px,5vw,62px) 22px clamp(12px, 100vw - 140px - 3.2em, 35vw);
   text-orientation: mixed;
 }
 #reader.vertical #sutra header { margin: 0 0 0 1.15em; }
@@ -574,9 +575,16 @@ textarea { display: block; resize: vertical; }
   #play { width: 101px; font-size: 14px; }
   .reading-head { padding-inline: 0; }
 }
+/* Keep the last line above the end controls even at the largest size. */
+@media (max-height: 680px) {
+  #reader:not(.vertical) #sutra { padding-bottom: 20vh; }
+}
 @media (orientation: landscape) and (max-height: 520px) {
   :root { --gutter: max(25px,env(safe-area-inset-left),env(safe-area-inset-right)); }
   #reader { padding-inline: var(--gutter); }
+  #reader:not(.vertical) #sutra { padding-bottom: 5vh; }
+  #reader:not(.vertical) #end { display: flex; align-items: center; justify-content: center; }
+  #reader:not(.vertical) #end img { width: 32px; margin: 0 6px 0 0; }
   .reading-head { padding: 0; }
   .control-inner { display: flex; padding: 4px; gap: 12px; align-items: center; }
   .position { flex: 1; gap: 8px; margin: 0; font-size: 12px; }

@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.3.4';
+const APP_VERSION = '1.3.5';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -222,7 +222,7 @@ let readingVolume = null, endOffset = 0, lastPositionPaint = 0, lastSeek = -1;
 const progressBar = $('#progress'), percentLabel = $('#percent'), chapterLabel = $('#chapter-name');
 const passage = $('#sutra');
 let viewportSize = 0, noteStart = 0, noteEnd = 0, notesAt = -Infinity;
-let measuredWidth = 0, measuredHeight = 0, resizeFrame = 0;
+let measuredWidth = 0, measuredHeight = 0, annotatedSize = 0, resizeFrame = 0;
 let textBlock = null, lineMemo = null;
 // Both layouts use a positive distance from the start. RTL scrollLeft is
 // negative, whereas all other reading controls work in document order.
@@ -240,6 +240,8 @@ function measure() {
   resizeFrame = 0;
   measuredWidth = viewer.clientWidth;
   measuredHeight = viewer.clientHeight;
+  // The size slider updates prefs before we snapshot the old layout.
+  annotatedSize = reader.classList.contains('annotated') ? prefs.size : 0;
   textBlock = lineMemo = null;
   viewportSize = extent();
   maxScroll = Math.max(0, (vertical ? viewer.scrollWidth : viewer.scrollHeight) - viewportSize);
@@ -371,6 +373,7 @@ function snapshot(distance = offset()) {
     ? (readingVolume.start + readingVolume.words * fraction) / current.words : fraction;
   const pin = visibleCharacter(y);
   return { index: readingIndex, ratio: (y - anchor.y) / Math.max(1, height), top: y < 1 && !pin, pin,
+    vertical, annotatedSize,
     percent: whole === 1 ? 100 : Math.min(99, Math.round(whole * 100)),
     volumePercent: pct, section: anchor.section, time: Date.now() };
 }
@@ -418,13 +421,27 @@ function restore(mark) {
   if (!anchor || mark.top) return jump(0);
   const percent = mark.volumePercent ?? mark.percent;
   if (percent === 100) return jump(maxScroll);
-  const pin = mark.pin;
+  let pin = mark.pin;
   const block = pin && blockText(pin.index);
   const valid = block && Number.isInteger(pin.char) && pin.char >= 0 && pin.char < block.length
     && Number.isFinite(pin.gap);
   const height = (anchors[mark.index + 1]?.y || endOffset) - anchor.y;
-  // Leave a pixel for scroll rounding when the character is exactly at the edge.
-  const target = valid ? glyphLocator(block)(pin.char) - Math.max(1, pin.gap) : anchor.y + mark.ratio * height;
+  let target = anchor.y + mark.ratio * height;
+  if (valid) {
+    const center = glyphLocator(block)(pin.char);
+    // Reusing the old pixel gap can clip the syllable or expose a previous
+    // line. Measure the full annotated cell, including the right-hand tone.
+    if (annotatedSize && (mark.annotatedSize !== annotatedSize || mark.vertical !== vertical)) {
+      const cell = block.runs.find(run => run.start === pin.char)?.node.parentElement;
+      if (cell?.classList.contains('han')) {
+        const box = cell.getBoundingClientRect(), view = viewer.getBoundingClientRect();
+        const edge = offset() + (vertical ? view.right - box.right : box.top - view.top);
+        pin = {...pin, gap:center - edge + 4};
+      }
+    }
+    // Leave a pixel for scroll rounding when the character is exactly at the edge.
+    target = center - Math.max(1, pin.gap);
+  }
   // A taller viewport may expose the end. Never round a long volume back
   // to 99% or mark it as finished simply because the screen got bigger.
   jump(Math.min(target, maxScroll - 2), valid ? pin : null);
