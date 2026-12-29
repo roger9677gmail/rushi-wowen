@@ -38,7 +38,7 @@
   color-scheme: light;
 }
 :root[data-scheme="white"] {
-  --paper: #fff;
+  --paper: #ffffff;
   --surface: #fff;
   --line: #e5e3df;
   --soft: #f4f4f3;
@@ -68,11 +68,15 @@ html { -webkit-text-size-adjust: 100%; }
 html,body { background-color: var(--status-bar); }
 #home,#reader { background-color: var(--paper); }
 #home { min-height: 100vh; min-height: 100dvh; }
-body::before {
-  content: "";
+.status-bar {
   position: fixed;
   inset: 0 0 auto;
+  /* WebKit samples the fixed box even when iOS reserves the whole status
+     bar (inset 0). Keep a measurable edge but paint only the safe area. */
+  box-sizing: content-box;
   height: var(--safe-top);
+  padding-bottom: 12px;
+  background-clip: content-box;
   background-color: var(--status-bar);
   pointer-events: none;
   z-index: 20;

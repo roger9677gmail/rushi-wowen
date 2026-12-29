@@ -9,7 +9,6 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="如是我聞">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>如是我聞</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="assets/lotus.svg" type="image/svg+xml">
@@ -22,9 +21,9 @@
       const root = document.documentElement;
       if (root.dataset.scheme === scheme) return;
       root.dataset.scheme = scheme;
-      const night = scheme === 'night';
-      document.querySelector('meta[name=color-scheme]').content = night ? 'dark' : 'light';
-      document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]').content = night ? 'black' : 'default';
+      // Keep the native status-bar style automatic. A forced black style can
+      // outlive the night palette in an installed iPhone web app.
+      document.querySelector('meta[name=color-scheme]').content = scheme === 'night' ? 'dark' : 'light';
       document.querySelector('meta[name=theme-color]').content =
         getComputedStyle(root).getPropertyValue('--status-bar').trim();
     }
@@ -42,6 +41,7 @@
   <script defer src="app.js"></script>
 </head>
 <body>
+  <div class="status-bar" aria-hidden="true"></div>
   <div id="home">
     <header class="site-header">
       <div class="wrap header-inner">
@@ -97,6 +97,8 @@
     <button id="leave-focus" class="icon" aria-label="離開專注模式" data-action="focus"><i data-icon="shrink"></i></button>
   </main>
   <dialog id="sheet" aria-labelledby="modal-title">
+    <!-- The modal sits above the page and its backdrop, including the top edge. -->
+    <div class="status-bar" aria-hidden="true"></div>
     <header><h2 id="modal-title"></h2><button class="icon" data-action="close" aria-label="關閉"><i data-icon="close"></i></button></header>
     <div id="panel"></div>
   </dialog>

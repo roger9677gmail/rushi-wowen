@@ -4,7 +4,7 @@ import argparse
 
 from playwright.sync_api import expect
 
-from check_reader import install, open_book, run
+from check_reader import expect_progress, install, open_book, run
 
 
 def inset(page, px):
@@ -15,7 +15,11 @@ def inset(page, px):
 def check_bar(page, scheme, height=47):
     colors = {"night": "#000000", "paper": "#faf7f0", "white": "#ffffff"}
     state = page.evaluate("""() => {
-        const bar = getComputedStyle(document.body, '::before');
+        const selector = document.querySelector('#sheet').open
+            ? '#sheet > .status-bar' : 'body > .status-bar';
+        const edge = document.querySelector(selector);
+        const bar = getComputedStyle(edge);
+        const rect = edge.getBoundingClientRect();
         const ctx = document.createElement('canvas').getContext('2d');
         function color(value) {
             ctx.fillStyle = '#ff00ff';
@@ -24,32 +28,31 @@ def check_bar(page, scheme, height=47):
         }
         return {
             theme: color(document.querySelector('meta[name=theme-color]').content),
-            apple: document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]').content,
+            forced: !!document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]'),
             appearance: document.querySelector('meta[name=color-scheme]').content,
             root: color(getComputedStyle(document.documentElement).backgroundColor),
             body: color(getComputedStyle(document.body).backgroundColor),
             paper: color(getComputedStyle(document.querySelector('#reader')).backgroundColor),
             background: color(bar.backgroundColor), position: bar.position,
-            top: bar.top, height: bar.height, width: parseFloat(bar.width),
-            screen: innerWidth, content: bar.content, pointer: bar.pointerEvents
+            top: rect.top, height: bar.height, width: rect.width, boxHeight: rect.height,
+            screen: innerWidth, clip: bar.backgroundClip, pointer: bar.pointerEvents
         };
     }""")
     assert state["theme"] == colors[scheme], state
-    assert state["apple"] == ("black" if scheme == "night" else "default"), state
+    assert not state["forced"], state
     assert state["appearance"] == ("dark" if scheme == "night" else "light"), state
     assert state["root"] == state["body"] == colors[scheme], state
     assert state["paper"] == ("#1f211f" if scheme == "night" else colors[scheme]), state
     assert state["height"] == f"{height}px", state
-    if height:
-        assert state["content"] not in ("none", "normal"), state
-        assert state["position"] == "fixed" and state["top"] == "0px", state
-        assert state["pointer"] == "none" and abs(state["width"] - state["screen"]) < 1, state
-        assert state["background"] == colors[scheme], state
+    assert state["boxHeight"] > 10 and state["clip"] == "content-box", state
+    assert state["position"] == "fixed" and state["top"] == 0, state
+    assert state["pointer"] == "none" and abs(state["width"] - state["screen"]) < 1, state
+    assert state["background"] == colors[scheme], state
 
 
-def choose(page, scheme):
+def choose(page, scheme, height=47):
     page.locator(f"#sheet [data-key=scheme][data-value={scheme}]").tap()
-    check_bar(page, scheme)
+    check_bar(page, scheme, height)
 
 
 def check_status_bar(page):
@@ -70,14 +73,14 @@ def check_status_bar(page):
             window.startupBar = [
                 document.documentElement.dataset.scheme,
                 document.querySelector('meta[name=theme-color]').content,
-                document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]').content,
+                !!document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]'),
                 typeof window.FOUR
             ];
         }
     })""")
     page.reload()
     assert page.evaluate("!!navigator.serviceWorker.controller")
-    assert page.evaluate("window.startupBar") == ["night", "#000000", "black", "undefined"]
+    assert page.evaluate("window.startupBar") == ["night", "#000000", False, "undefined"]
     inset(page, 47)
     check_bar(page, "night")
     print("  night mode on the shelf, scroll and offline relaunch OK")
@@ -99,12 +102,28 @@ def check_status_bar(page):
     inset(page, 47)
     check_bar(page, "night")
     page.locator("#leave-focus").tap()
-    page.locator("#reader [data-action=settings]").tap()
-    for scheme in ("white", "night", "paper"):
-        choose(page, scheme)
-    page.locator("#sheet header [data-action=close]").tap()
-    check_bar(page, "paper")
-    print("  reader, focus, zero landscape inset and light color restoration OK")
+    print("  reader, focus and zero landscape inset OK")
+
+    # On some iPhones the status bar is entirely outside the page, so the
+    # portrait inset is zero as well. Check the edge after closing the dialog.
+    page.emulate_media(color_scheme="dark")
+    for height in (47, 0):
+        inset(page, height)
+        for scheme in ("night", "white", "night", "paper", "night", "white"):
+            page.locator("#reader [data-action=settings]").tap()
+            choose(page, scheme, height)
+            page.locator("#sheet header [data-action=close]").tap()
+            check_bar(page, scheme, height)
+            expect_progress(page, .4)
+    page.reload()
+    assert page.evaluate("window.startupBar") == ["white", "#ffffff", False, "undefined"]
+    inset(page, 0)
+    check_bar(page, "white", 0)
+    expect_progress(page, .4)
+    page.locator("[data-action=back]").tap()
+    page.locator("#shelf").wait_for()
+    check_bar(page, "white", 0)
+    print("  night to white and paper, dark OS, closed dialog, restored position and offline white launch OK")
 
 
 if __name__ == "__main__":
