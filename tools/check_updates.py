@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
-from check_reader import ROOT, Handler, expect_progress, open_book
+from check_reader import ROOT, Handler, expect_movement, expect_progress, open_book
 
 
 CURRENT = re.search(r"const APP_VERSION = '([\d.]+)'", (ROOT / "app.js").read_text(encoding="utf-8"))[1]
@@ -44,7 +44,8 @@ class ReleaseHandler(Handler):
         if path == "/sw.js":
             self.server.checked.set()
         source = (ROOT / path[1:]).read_text(encoding="utf-8")
-        body = source.replace(CURRENT, self.server.release).encode("utf-8")
+        version = CURRENT if self.server.stale and path == "/app.js" else self.server.release
+        body = source.replace(CURRENT, version).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/javascript; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -57,6 +58,7 @@ def deployment():
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(ReleaseHandler, directory=str(ROOT))) as server:
         server.release = CURRENT
         server.broken = False
+        server.stale = False
         server.checked = Event()
         server.missing = Event()
         Thread(target=server.serve_forever, daemon=True).start()
@@ -69,12 +71,14 @@ def deployment():
 def open_settings(page, version):
     page.locator("#reader [data-action=settings]").tap()
     expect(page.locator("#app-version")).to_contain_text(version)
-    expect(page.locator("#check-updates")).to_be_enabled()
+    expect(page.locator(".auto-update")).to_have_text("自動更新")
+    expect(page.locator("#check-updates")).to_have_count(0)
 
 
 def start_reading(page, server):
     page.goto(f"http://127.0.0.1:{server.server_port}/")
     page.wait_for_function("navigator.serviceWorker.controller?.state === 'activated'")
+    page.wait_for_function("!updateBusy")
     page.locator("[data-action=add]").tap()
     page.locator('#editor input[type=text]').fill("自訂測試")
     page.locator("#editor textarea").fill("南無阿彌陀佛")
@@ -116,51 +120,65 @@ def check_restored(page, version):
     open_settings(page, version)
 
 
-def check_upgrade(page, server):
-    button = page.locator("#check-updates")
-    status = page.locator("#update-status")
-    server.checked.clear()
-    button.tap()
-    expect(status).to_contain_text("已是最新版本", timeout=15000)
-    assert server.checked.is_set(), "no revalidation of sw.js"
-    expect(button).to_be_enabled()
+def close_settings(page):
+    page.locator("#sheet header [data-action=close]").tap()
+    expect(page.locator("#sheet")).not_to_be_visible()
 
+
+def check_home_upgrade(page):
+    page.wait_for_function("version => typeof APP_VERSION !== 'undefined' && APP_VERSION === version",
+                           arg=NEXT, timeout=25000)
+    page.wait_for_function("!updateBusy")
+    expect(page.locator("#shelf")).to_be_visible()
+    assert page.evaluate("sessionStorage.getItem('sutra.upgrade') === null")
+    open_book(page, "diamond")
+    check_restored(page, NEXT)
+
+
+def check_upgrade(page, server):
+    status = page.locator("#update-status")
     page.context.set_offline(True)
     try:
-        button.tap()
-        expect(status).to_contain_text(re.compile("離線|網路"), timeout=15000)
+        expect(status).to_contain_text("離線")
         expect(page.locator("#app-version")).to_contain_text(CURRENT)
+        server.release = NEXT
+        server.checked.clear()
     finally:
         page.context.set_offline(False)
-    expect(button).to_be_enabled()
-
-    server.release = NEXT
-    server.checked.clear()
-    # The app must reload on its own, without the user refreshing the page.
-    with page.expect_event("load", timeout=25000):
-        button.tap()
+    expect(status).to_contain_text("已下載", timeout=25000)
     assert server.checked.is_set(), "new worker was not requested"
-    check_restored(page, NEXT)
-    print("  latest, offline check, automatic upgrade and preserved reading state OK")
+    close_settings(page)
+    expect_progress(page, 0.4)
+    page.locator("[data-action=back]").tap()
+    check_home_upgrade(page)
+    print("  reconnect, deferred automatic upgrade and preserved reading state OK")
 
 
 def check_broken_release(page, server):
     server.release = NEXT
-    server.broken = True
-    button = page.locator("#check-updates")
-    button.tap()
-    assert server.missing.wait(10), "install did not request the missing scripture"
-    expect(button).to_be_enabled(timeout=20000)
-    expect(page.locator("#update-status")).to_contain_text("更新未完成")
+    server.broken = not server.stale
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator("#update-status")).to_contain_text("更新未完成", timeout=25000)
+    assert server.stale or server.missing.is_set(), "install did not request the missing scripture"
     expect(page.locator("#app-version")).to_contain_text(CURRENT)
-    page.wait_for_function("""async () => {
+    assert page.evaluate("""async () => {
         const reg = await navigator.serviceWorker.getRegistration();
         return reg?.active?.state === 'activated' && !reg.installing && !reg.waiting;
     }""")
 
 
+def check_stale_release(page, server):
+    server.stale = True
+    check_broken_release(page, server)
+    assert page.evaluate("v => caches.has('rushi-wowen-' + v)", CURRENT)
+    assert not page.evaluate("v => caches.has('rushi-wowen-' + v)", NEXT)
+
+
 def check_background_release(page, server):
     # An open reader can be running the old bundle with a newer active worker.
+    close_settings(page)
+    page.locator("#play").tap()
+    expect_movement(page)
     server.release = NEXT
     page.evaluate("""async () => {
         const reg = await navigator.serviceWorker.getRegistration();
@@ -173,10 +191,69 @@ def check_background_release(page, server):
             reg.update().catch(reject);
         });
     }""")
-    expect(page.locator("#app-version")).to_contain_text(CURRENT)
-    with page.expect_event("load", timeout=25000):
-        page.locator("#check-updates").tap()
-    check_restored(page, NEXT)
+    page.wait_for_function("version => downloaded === version", arg=NEXT)
+    assert page.evaluate("version => APP_VERSION === version", CURRENT)
+    expect_movement(page)
+    page.locator("[data-action=back]").tap()
+    check_home_upgrade(page)
+
+
+def check_draft(page, server):
+    close_settings(page)
+    page.locator("[data-action=back]").tap()
+    page.locator("[data-action=add]").tap()
+    page.locator('#editor input[type=text]').fill("未儲存的經文")
+    page.locator("#editor textarea").fill("如是我聞")
+    server.release = NEXT
+    page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted:true}))")
+    page.wait_for_function("version => downloaded === version", arg=NEXT, timeout=25000)
+    expect(page.locator("#editor textarea")).to_have_value("如是我聞")
+    page.locator('#editor [type=submit]').tap()
+    check_home_upgrade(page)
+    assert page.evaluate("JSON.parse(localStorage.getItem('sutra.books'))[1].title") == "未儲存的經文"
+
+
+def check_foreground(page, server):
+    close_settings(page)
+    page.locator("[data-action=back]").tap()
+    page.locator('nav [data-tab=favorites]').tap()
+    server.release = NEXT
+    server.checked.clear()
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    check_home_upgrade(page)
+    assert server.checked.is_set()
+    assert page.evaluate("tab === 'favorites'")
+
+
+def check_startup(page, server):
+    close_settings(page)
+    page.locator("[data-action=back]").tap()
+    page.locator("#shelf").wait_for()
+    server.release = NEXT
+    # Start on the cached home page and let the app finish upgrading on its own.
+    page.reload(wait_until="commit")
+    check_home_upgrade(page)
+
+
+def check_loading(page, server):
+    close_settings(page)
+    page.locator("[data-action=back]").tap()
+    page.locator("#shelf").wait_for()
+    # Hold the lazy load so the new worker takes over before the reader is visible.
+    page.evaluate("""() => {
+        const original = loadCanonText;
+        const hold = new Promise(resolve => window.finishLoading = resolve);
+        loadCanonText = () => hold.then(original);
+    }""")
+    page.locator('.book-card [data-open="fahua"]').tap()
+    server.release = NEXT
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("version => downloaded === version", arg=NEXT, timeout=25000)
+    page.evaluate("window.finishLoading()")
+    expect(page.locator("#sutra h1")).to_have_text("妙法蓮華經", timeout=15000)
+    assert page.evaluate("version => APP_VERSION === version", CURRENT)
+    page.locator("[data-action=back]").tap()
+    check_home_upgrade(page)
 
 
 def run(engine):
@@ -188,8 +265,10 @@ def run(engine):
     with patch.dict(os.environ, env), sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
         try:
-            for scenario, expected in [(check_upgrade, NEXT), (check_broken_release, CURRENT),
-                                       (check_background_release, NEXT)]:
+            for scenario, expected in [(check_startup, NEXT), (check_loading, NEXT),
+                                       (check_upgrade, NEXT), (check_foreground, NEXT),
+                                       (check_background_release, NEXT), (check_draft, NEXT),
+                                       (check_broken_release, CURRENT), (check_stale_release, CURRENT)]:
                 page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
                 page.set_default_timeout(15000)
                 errors = []

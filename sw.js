@@ -1,7 +1,7 @@
 'use strict';
 
 const prefix = 'rushi-wowen-';
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8.0';
 const version = prefix + APP_VERSION;
 const files = [
   './', './index.html', './style.css', './journal.js', './app.js', './manifest.webmanifest',
@@ -24,6 +24,12 @@ self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(version);
     await cache.addAll(files.map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' })));
+    // During a rollout the CDN might still serve the previous app bundle.
+    const app = await cache.match('./app.js');
+    if (!app || !(await app.text()).includes(`const APP_VERSION = '${APP_VERSION}';`)) {
+      await caches.delete(version);
+      throw new Error('App and service worker versions differ');
+    }
     await self.skipWaiting();
   })());
 });

@@ -546,13 +546,10 @@ mark { color: inherit; background: #d9a03f60; border-radius: 4px; }
 #panel [data-part-link] svg { flex-shrink: 0; }
 .app-update { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 #app-version { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
-#check-updates { color: var(--red); font-weight: 600; background: var(--soft); border-radius: 12px; min-height: 44px; padding: 0 15px; font-size: 15px; }
-#check-updates svg { width: 18px; height: 18px; }
-#check-updates:disabled { opacity: .75; }
-#check-updates[aria-busy=true] svg { animation: checking 1.25s linear infinite; }
-#update-status { width: 100%; line-height: 1.6; color: var(--red); font-size: 14px; }
+.auto-update { display: inline-flex; align-items: center; gap: 5px; color: var(--red); font-size: 14px; }
+.auto-update svg { width: 16px; height: 16px; }
+#update-status { width: 100%; line-height: 1.6; color: var(--muted); font-size: 14px; margin: 0; }
 #update-status:empty { display: none; }
-@keyframes checking { to { transform: rotate(360deg); } }
 #panel .sample { font-family: var(--face); text-align: center; padding: 10px 0; font-size: var(--size); line-height: 1.65; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
 .size-label { white-space: nowrap; margin: 10px 0 18px; min-height: 44px; }
 .size-label output { min-width: 1.7em; }
@@ -764,6 +761,5 @@ textarea { display: block; resize: vertical; }
   #play { width: 110px; font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #check-updates[aria-busy=true] svg { animation: none; }
   * { transition: none !important; }
 }

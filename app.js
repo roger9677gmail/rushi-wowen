@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8.0';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 // Share the public home page even from a private book or a reading bookmark.
 const APP_URL = $('meta[property="og:url"]').content;
@@ -90,7 +90,7 @@ async function loadCanonText() {
     book.sections.forEach((s, i) => { s.paragraphs = source.sections[i].paragraphs; });
   }
 }
-let pendingOpen = 0;
+let pendingOpen = 0, loadingBook = 0;
 // Keep only one volume's ruby spans in the DOM. Global section numbers remain
 // stable for search, the table of contents and stored progress.
 for (const book of longBooks) {
@@ -575,6 +575,7 @@ async function openBook(book, auto = false, result = null, restart = false) {
   const request = ++pendingOpen;
   const fromRoute = initialPage;
   if (book.volumes && (!book.sections[0].paragraphs || !window.CANON_ZY)) {
+    loadingBook = request;
     const timer = setTimeout(() => {
       if (request === pendingOpen) notify('正在開啟經文…');
     }, 300);
@@ -588,6 +589,11 @@ async function openBook(book, auto = false, result = null, restart = false) {
       return;
     } finally {
       clearTimeout(timer);
+      if (loadingBook === request) {
+        loadingBook = 0;
+        // Let a successful open set current before considering a reload.
+        queueMicrotask(applyUpdateWhenSafe);
+      }
     }
     if (request !== pendingOpen) return;
   }
@@ -652,6 +658,7 @@ function leaveReader() {
   document.title = '如是我聞';
   renderHome();
   window.scrollTo(0, homeY);
+  applyUpdateWhenSafe();
 }
 function paintRange(el) {
   el.style.setProperty('--fill', (el.value - el.min) * 100 / (el.max - el.min) + '%');
@@ -912,7 +919,7 @@ function settings() {
   sheet('閱讀設定', `
     <div class="app-update">
       <span id="app-version">目前版本 v${APP_VERSION}</span>
-      <button id="check-updates" data-action="update" aria-describedby="update-status">${icon('update')}<span>檢查更新</span></button>
+      ${canUpdate ? `<span class="auto-update">${icon('update')}自動更新</span>` : ''}
       <p id="update-status" role="status" aria-live="polite"></p>
     </div>
     <h3>書寫方向</h3>${choices('direction', [['horizontal','橫書'], ['vertical','直書（右起）']])}
@@ -1190,21 +1197,20 @@ function editBook(b) {
 // A previous page may still be open after a newer worker has taken control.
 // Compare the running page with the activated worker, not just 'updatefound'.
 const canUpdate = location.protocol !== 'file:' && 'serviceWorker' in navigator;
-const registerApp = () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
-let updateMessage = '', updateBusy = false, downloaded = '';
-function paintUpdate(message = updateMessage, busy = updateBusy) {
+let updateMessage = '', downloaded = '', failedVersion = '';
+let updateBusy = false, retryOnReconnect = false, reloading = false;
+function paintUpdate(message = updateMessage) {
   updateMessage = message;
-  updateBusy = busy;
-  const button = $('#check-updates');
-  if (!button) return;
-  button.disabled = busy;
-  button.setAttribute('aria-busy', busy);
-  $('span', button).textContent = busy ? '更新中…' : downloaded ? '套用更新' : '檢查更新';
-  $('#update-status').textContent = message;
+  const status = $('#update-status');
+  if (status) status.textContent = message;
 }
 async function checkRegistration() {
-  const reg = await navigator.serviceWorker.getRegistration() || await registerApp();
-  if (!reg.installing && !reg.waiting) await reg.update();
+  let reg = await navigator.serviceWorker.getRegistration();
+  if (reg?.scope !== new URL('./', location.href).href) {
+    reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+  } else if (!reg.installing && !reg.waiting) {
+    await reg.update();
+  }
   return reg.installing || reg.waiting || reg.active;
 }
 function waitForActivation(worker) {
@@ -1239,44 +1245,62 @@ function workerVersion(worker) {
     worker.postMessage({ type: 'APP_VERSION' }, [channel.port2]);
   });
 }
-async function checkUpdates() {
-  if (updateBusy) return;
-  if (!canUpdate) return paintUpdate('請從正式網站或主畫面 App 檢查更新。');
-  if (!downloaded && !navigator.onLine) return paintUpdate('目前離線，請連上網路後再試。');
-  const clicked = $('#check-updates');
-  paintUpdate('正在檢查新版本…', true);
+function applyUpdateWhenSafe() {
+  if (!downloaded || reloading || document.hidden || current || loadingBook || modal.open) return;
+  reloading = true;
+  try {
+    sessionStorage.setItem('sutra.upgrade', JSON.stringify({ version: downloaded, tab, y: scrollY }));
+  } catch { /* The reload also works without session storage. */ }
+  location.reload();
+}
+async function detectUpdate() {
+  const worker = navigator.serviceWorker.controller;
+  if (!worker || worker.scriptURL !== new URL('./sw.js', location.href).href) return;
+  if (worker.state !== 'activated') await waitForActivation(worker);
+  const version = await workerVersion(worker);
+  if (worker !== navigator.serviceWorker.controller || !version || version === failedVersion ||
+      version.localeCompare(APP_VERSION, 'en', {numeric:true}) <= 0) return;
+  downloaded = version;
+  paintUpdate('新版 v' + version + ' 已下載，回到經藏後會自動套用。');
+  applyUpdateWhenSafe();
+}
+async function checkUpdates(event) {
+  if (document.hidden || reloading) return;
+  if (updateBusy) {
+    // A failed check can still be unwinding when the connection returns.
+    if (event?.type === 'online') retryOnReconnect = true;
+    return;
+  }
+  updateBusy = true;
   let timer;
   try {
-    if (!downloaded) {
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Update check timed out')), 30000);
-      });
-      const worker = await Promise.race([checkRegistration(), timeout]);
-      if (!worker) throw new Error('No service worker');
-      if (worker.state !== 'activated') {
-        paintUpdate('正在下載新版與離線經文…');
-        await waitForActivation(worker);
-      }
-      const version = await workerVersion(worker);
-      if (!version) throw new Error('No version');
-      if (version === APP_VERSION) return paintUpdate('已是最新版本。', false);
-      downloaded = version;
+    // A different tab may have installed the update while this one was asleep.
+    const controller = navigator.serviceWorker.controller;
+    await detectUpdate();
+    if (downloaded) return applyUpdateWhenSafe();
+    if (!navigator.onLine) return paintUpdate('目前離線，恢復連線後會自動更新。');
+    paintUpdate('正在檢查新版本…');
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Update check timed out')), 30000);
+    });
+    const worker = await Promise.race([checkRegistration(), timeout]);
+    if (!worker) throw new Error('No service worker');
+    if (worker.state !== 'activated') {
+      paintUpdate('正在下載程式與離線經文…');
+      await waitForActivation(worker);
     }
-    // Do not reload over a new reading session or an unsaved personal text.
-    if (!modal.open || clicked !== $('#check-updates')) {
-      paintUpdate('新版已下載，下次開啟時會自動套用。', false);
-      return;
-    }
-    stop();
-    paintUpdate('正在套用新版…');
-    try {
-      sessionStorage.setItem('sutra.upgrade', JSON.stringify({ version: downloaded, tab, y: current ? homeY : scrollY }));
-    } catch { /* The reload also works without session storage. */ }
-    location.reload();
+    if (controller !== navigator.serviceWorker.controller) await detectUpdate();
+    if (!downloaded) paintUpdate(failedVersion ? '下次開啟時會再嘗試套用新版。' : '');
   } catch {
-    paintUpdate('更新未完成，請確認網路後再試。仍可使用原版本。', false);
+    if (!downloaded) paintUpdate(navigator.serviceWorker.controller ?
+      '更新未完成，稍後會自動重試。' : '離線經文尚未儲存，稍後會自動重試。');
   } finally {
     clearTimeout(timer);
+    updateBusy = false;
+    if (retryOnReconnect) {
+      retryOnReconnect = false;
+      checkUpdates();
+    }
   }
 }
 function restoreAfterUpdate() {
@@ -1288,12 +1312,13 @@ function restoreAfterUpdate() {
     renderHome();
     if (current) homeY = previous.y;
     else window.scrollTo(0, previous.y);
-    notify(previous.version === APP_VERSION ? '已更新至 v' + APP_VERSION : '新版已下載，請重新開啟 App');
+    // If a stale response survived the reload, never loop on the same release.
+    if (previous.version === APP_VERSION) notify('已更新至 v' + APP_VERSION);
+    else failedVersion = previous.version;
   } catch { /* Storage may be unavailable in private browsing. */ }
 }
 
 const actions = {
-  update: checkUpdates,
   search, settings, contents, install, share, about,
   zhuyin: () => {
     prefs.zhuyin = !prefs.zhuyin;
@@ -1390,4 +1415,17 @@ window.addEventListener('popstate', route);
 route();
 initialPage = false;
 restoreAfterUpdate();
-if (canUpdate) registerApp().catch(() => notify('離線經文尚未儲存，請連線後重試'));
+if (canUpdate) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    detectUpdate().catch(() => { /* Recheck on the next foreground event. */ });
+  });
+  modal.addEventListener('close', applyUpdateWhenSafe);
+  window.addEventListener('online', checkUpdates);
+  window.addEventListener('offline', () => {
+    if (!downloaded) paintUpdate('目前離線，恢復連線後會自動更新。');
+  });
+  document.addEventListener('visibilitychange', checkUpdates);
+  window.addEventListener('pageshow', event => { if (event.persisted) checkUpdates(); });
+  setInterval(checkUpdates, 60 * 60 * 1000);
+  checkUpdates();
+}
