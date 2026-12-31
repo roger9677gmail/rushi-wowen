@@ -6,6 +6,14 @@
 
 ![如是我聞安裝網址](assets/iphone.png)
 
+## 分享給親友
+
+在首頁點右上方的分享圖示，或在「閱讀設定」選「分享給親友」。可讓親友用手機相機掃描 QR Code，或點「分享連結」選擇傳送方式。也可以點「複製網址」貼到 LINE 或訊息。若瀏覽器限制自動複製，可長按顯示的網址手動複製。
+
+分享內容是 App 簡介和經藏首頁網址，個人的讀誦紀錄、進度、收藏及自訂經文都留在自己的裝置。已安裝的 App 離線時也能顯示 QR Code，親友首次開啟需連網。
+
+也可[開啟附有 QR Code 和安裝說明的分享卡](assets/share-card.png)，將圖片儲存後轉傳或列印。
+
 ## 加入 iPhone 主畫面
 
 1. 在 Safari 點「分享」，選「加入主畫面」。如果找不到，請先展開「檢視更多內容」。
@@ -73,6 +81,7 @@
 - 長篇經典另需 `requests`、`beautifulsoup4`、`lxml`。依序執行 `python tools/build_fahua_golden.py`、`python tools/build_huayan.py`、`python tools/build_canon.py`，生成 `data/canon-index.js`、`data/canon.js` 與 `data/canon-zhuyin.js`。首頁先載入長經目錄，全文和注音由離線快取保存，搜尋時讀取全文，開經時讀入注音資料。畫面只排入當卷內容，並預先顯示相鄰段落的注音。
 - 要更新罕用字，將 [NotoSerifCJKtc-Regular.otf](https://github.com/notofonts/noto-cjk/tree/main/Serif/OTF/TraditionalChinese) 和 [HanaMinB.ttf](https://github.com/googlefonts/chinese/tree/gh-pages/fonts/HanaMin) 放入 `work/`。重建主字型後執行 `python tools/font_supplement.py`，依輸出的碼位更新 `style.css` 的字型範圍。
 - 安裝 Python Playwright 及 Chromium、WebKit，執行 `python tools/check_reader.py --browser both` 以檢查手機版、離線重載、讀誦速度與進度恢復。
+- 執行 `python tools/check_share.py --browser both` 模擬分享與複製網址，檢查離線 QR Code、分享取消、手動複製及閱讀進度保留。
 - 執行 `python tools/check_status_bar.py --browser both`，模擬手機上方安全區域，檢查經藏、讀誦、專注模式、離線重開及橫直切換時的頂端配色。系統時鐘和圖示需用 iPhone 實機確認。
 - 執行 `python tools/check_tap_zones.py --browser both`，逐次核對一般與專注模式下連點加減速的結果，並檢查選字、觸控取消、播放狀態、滑動防誤觸及離線速度記憶。
 - 執行 `python tools/check_journal.py --browser both`，檢查讀誦計時、背景切換、跨日換月、每日明細、每部經統計、長經換卷和自訂經文。

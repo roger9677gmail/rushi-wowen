@@ -1,8 +1,12 @@
 'use strict';
 
-const APP_VERSION = '1.6.2';
+const APP_VERSION = '1.7.0';
 const $ = (selector, parent = document) => parent.querySelector(selector);
+// Share the public home page even from a private book or a reading bookmark.
+const APP_URL = $('meta[property="og:url"]').content;
 const paths = {
+  share: '<path d="M12 15V2m-4.5 4.5L12 2l4.5 4.5M7 10H5a1.5 1.5 0 0 0-1.5 1.5V20A1.5 1.5 0 0 0 5 21.5h14a1.5 1.5 0 0 0 1.5-1.5v-8.5A1.5 1.5 0 0 0 19 10h-2"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/>',
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
   book: '<path d="M12 6C9 4 6 3.5 2 4.6v14c4-1.1 7-.6 10 1.4 3-2 6-2.5 10-1.4v-14C18 3.5 15 4 12 6v14"/>',
   star: '<path d="m12 2.5 3 6.1 6.7 1-4.8 4.7 1.1 6.8-6-3.2-6 3.2 1.1-6.8-4.8-4.7L9 8.6Z"/>',
@@ -908,6 +912,7 @@ function settings() {
     ${check('awake','自動捲動時保持螢幕常亮')}
     <p class="hint">${'wakeLock' in navigator ? '裝置進入低耗電模式時，螢幕仍可能自動鎖定。' : '目前瀏覽器不支援保持螢幕常亮。'}</p>
     <button class="row-link" data-action="install">加入 iPhone 主畫面${icon('right')}</button>
+    <button class="row-link" data-action="share">分享給親友${icon('right')}</button>
     <button class="row-link" data-action="about">經文出處與版本${icon('right')}</button>
     <button class="full primary" data-action="close">完成</button>`);
   paintUpdate();
@@ -988,11 +993,55 @@ function about() {
     <p>你的收藏、進度和新增經文只儲存在目前的裝置與瀏覽器。清除網站資料後無法復原。</p>
   </div>`);
 }
+function share() {
+  const canShare = typeof navigator.share === 'function';
+  sheet('分享給親友', `
+    <section class="share-card">
+      <div class="share-banner">
+        <h2><img src="assets/lotus.svg" alt="" width="34" height="34">如是我聞</h2>
+        <p>注音・自動捲動・離線讀誦</p>
+      </div>
+      <img id="share-qr" width="196" height="196" src="assets/iphone.png" alt="如是我聞首頁 QR Code">
+      <p>用手機相機掃描，即可開始讀誦</p>
+    </section>
+    <div class="share-actions">
+      <button id="share-send" class="primary" ${canShare ? '' : 'hidden'}>${icon('share')}分享連結</button>
+      <button id="share-copy" class="${canShare ? 'secondary' : 'primary'}">${icon('copy')}複製網址</button>
+    </div>
+    <p id="share-status" role="status"></p>
+    <input id="share-url" type="text" aria-label="如是我聞首頁網址" value="${APP_URL}" readonly hidden>
+    <p class="hint share-hint">用 iPhone 的 Safari 開啟連結，點「分享」再選「加入主畫面」。</p>`);
+  const status = $('#share-status'), url = $('#share-url');
+  $('#share-send').onclick = async () => {
+    status.textContent = '';
+    try {
+      await navigator.share({
+        title: '如是我聞',
+        text: '和你分享《如是我聞》，可以顯示注音、自動捲動，也能離線讀誦佛經。',
+        url: APP_URL
+      });
+    } catch (error) {
+      if (error.name !== 'AbortError') status.textContent = '無法開啟分享選單，請改用「複製網址」。';
+    }
+  };
+  $('#share-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(APP_URL);
+      url.hidden = true;
+      status.textContent = '已複製網址，可以貼到 LINE 或訊息。';
+    } catch {
+      status.textContent = '請長按下方網址，選擇「複製」。';
+      url.hidden = false;
+      url.focus();
+      url.select();
+    }
+  };
+}
 function install() {
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   sheet('加入 iPhone 主畫面', `<div class="prose">
     ${standalone ? '<p>目前正以主畫面 App 開啟。</p>' : `
-    <a class="qr" href="https://roger9677gmail.github.io/rushi-wowen/"><img width="180" height="180" src="assets/iphone.png" alt="如是我聞安裝網址 QR Code">使用 iPhone 相機掃描開啟</a>
+    <a class="qr" href="${APP_URL}"><img width="180" height="180" src="assets/iphone.png" alt="如是我聞安裝網址 QR Code">使用 iPhone 相機掃描開啟</a>
     <ol>
       <li>用 iPhone 的 Safari 開啟此網站。</li>
       <li>點「分享」，再選「加入主畫面」。若沒看到，請展開「檢視更多內容」。</li>
@@ -1231,7 +1280,7 @@ function restoreAfterUpdate() {
 
 const actions = {
   update: checkUpdates,
-  search, settings, contents, install, about,
+  search, settings, contents, install, share, about,
   zhuyin: () => {
     prefs.zhuyin = !prefs.zhuyin;
     changePrefs();
