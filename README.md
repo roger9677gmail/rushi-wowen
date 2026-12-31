@@ -24,7 +24,7 @@
 
 - 點首頁「開始讀誦」或「繼續讀誦」會自動捲動。點經名可先閱讀，再選「自動捲動」。
 - 在齒輪「閱讀設定」的「書寫方向」選「直書（右起）」，從右上角開始，每欄由上往下讀，依序向左換欄。自動捲動會把左側的下一欄帶入畫面。預設為橫書，切換時會保留讀誦位置並記住選擇。自訂經文也能切換方向。
-- 經文閱讀區分成左、中、右三等份。點左側減速、右側加速，每次調整 0.1 倍。點中央可暫停或繼續自動捲動。橫書、直書和專注模式都用相同方向，專注模式下調速會短暫顯示目前倍速。
+- 經文閱讀區分成左、中、右三等份。點左側減速、右側加速，可連點，每次調整 0.1 倍。點中央可暫停或繼續自動捲動。橫書、直書和專注模式都用相同方向，專注模式下調速會短暫顯示目前倍速。
 - 兩側調速會保持原本的播放或暫停狀態，手動滑動會暫停。速度範圍為 0.2 至 4 倍，也可用滑桿或加減按鈕調整。1 倍速按每分鐘約 180 字估算，分段與字級會影響實際速度。
 - 自動捲動時，經文和注音一起移動，支援小於一個像素的位移。暫停後可從畫面上的位置接著手動滑動。
 - 點目錄或進度條旁的篇名可跳至各分或段落。《普賢行願品》可以直接跳至十大願、受持功德或偈頌。《地藏菩薩本願經》分上、中、下三卷，共十三品。點右下的展開圖示進入專注模式，右上可返回。離開 App 或切到背景時會暫停。
@@ -74,7 +74,7 @@
 - 要更新罕用字，將 [NotoSerifCJKtc-Regular.otf](https://github.com/notofonts/noto-cjk/tree/main/Serif/OTF/TraditionalChinese) 和 [HanaMinB.ttf](https://github.com/googlefonts/chinese/tree/gh-pages/fonts/HanaMin) 放入 `work/`。重建主字型後執行 `python tools/font_supplement.py`，依輸出的碼位更新 `style.css` 的字型範圍。
 - 安裝 Python Playwright 及 Chromium、WebKit，執行 `python tools/check_reader.py --browser both` 以檢查手機版、離線重載、讀誦速度與進度恢復。
 - 執行 `python tools/check_status_bar.py --browser both`，模擬手機上方安全區域，檢查經藏、讀誦、專注模式、離線重開及橫直切換時的頂端配色。系統時鐘和圖示需用 iPhone 實機確認。
-- 執行 `python tools/check_tap_zones.py --browser both`，檢查一般與專注模式的三區點按、調速時持續播放、滑動防誤觸及離線速度記憶。
+- 執行 `python tools/check_tap_zones.py --browser both`，逐次核對一般與專注模式下連點加減速的結果，並檢查選字、觸控取消、播放狀態、滑動防誤觸及離線速度記憶。
 - 執行 `python tools/check_journal.py --browser both`，檢查讀誦計時、背景切換、跨日換月、每日明細、每部經統計、長經換卷和自訂經文。
 - 執行 `python tools/check_completion.py --browser both`，檢查離線續讀、橫書與直書捲至經末、重讀、跨卷及避免重複計次。
 - 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。

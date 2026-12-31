@@ -21,9 +21,68 @@ def tap(page, fraction, speed, playing):
     state(page, speed, playing)
 
 
+def rapid_taps(page, playing):
+    # Record each result without a wait or an assertion between taps. A
+    # missed tap and a duplicate must not pass by cancelling each other out.
+    box = page.locator("#viewport").bounding_box()
+    page.evaluate("""() => {
+        const speed = document.querySelector('#speed');
+        window.steps = [];
+        window.recordStep = () => steps.push(speed.valueAsNumber);
+        document.querySelector('#viewport').addEventListener('pointerup', recordStep);
+    }""")
+    for fraction, target in ((.88, 20), (.12, 10)):
+        # WebKit can retain a selection until after the first pointerup.
+        page.evaluate("""() => {
+            const view = document.querySelector('#viewport').getBoundingClientRect();
+            const visible = [...document.querySelectorAll('#sutra p')].find(p => {
+                const r = p.getBoundingClientRect();
+                return r.bottom > view.top && r.top < view.bottom &&
+                       r.right > view.left && r.left < view.right;
+            });
+            window.getSelection().selectAllChildren(visible);
+        }""")
+        for _ in range(10):
+            page.touchscreen.tap(box["x"] + box["width"] * fraction, box["y"] + box["height"] * .45)
+        state(page, target, playing)
+        if page.locator("#leave-focus").is_visible():
+            expect(page.locator("#notice")).to_have_text(f"速度 {target / 10:.1f}×")
+    steps = page.evaluate("""() => {
+        document.querySelector('#viewport').removeEventListener('pointerup', recordStep);
+        window.getSelection().removeAllRanges();
+        return steps;
+    }""")
+    assert steps == list(range(11, 21)) + list(range(19, 9, -1)), steps
+
+
+def check_cancel_events(page):
+    results = page.locator("#viewport").evaluate("""v => {
+        const r = v.getBoundingClientRect();
+        const speed = document.querySelector('#speed');
+        const send = (type, id) => v.dispatchEvent(new PointerEvent(type, {
+            pointerId:id, pointerType:'touch', isPrimary:true, button:0,
+            clientX:r.left + r.width * .88, clientY:r.top + r.height / 2
+        }));
+        send('pointerdown', 7);
+        send('pointercancel', 6);
+        send('pointerleave', 7);
+        send('pointerup', 7);
+        const accepted = speed.valueAsNumber;
+        send('pointerdown', 8);
+        send('pointercancel', 8);
+        send('pointerup', 8);
+        return [accepted, speed.valueAsNumber];
+    }""")
+    assert results == [11, 11], results
+    state(page, 11, False)
+    tap(page, .12, 10, False)
+
+
 def exercise_zones(page):
     # Probe just inside either side of the one-third and two-thirds boundaries.
     start = paused_position(page)
+    check_cancel_events(page)
+    rapid_taps(page, False)
     tap(page, .30, 9, False)
     tap(page, .70, 10, False)
     assert paused_position(page) == start, "adjusting the speed moved a paused reader"
@@ -36,6 +95,7 @@ def exercise_zones(page):
         window.playObserver.observe(document.querySelector('#play'),
             {attributes: true, attributeFilter: ['aria-pressed']});
     }""")
+    rapid_taps(page, True)
     tap(page, .88, 11, True)
     tap(page, .88, 12, True)
     tap(page, .12, 11, True)
@@ -78,7 +138,7 @@ def check_tap_zones(page):
         page.wait_for_function("viewer.clientWidth < 500 && !sizeChanged() && !resizeFrame")
         page.locator("#leave-focus").tap()
         state(page, 10, False)
-        print(f"  {direction}: both modes, uninterrupted speed adjustment, center toggle and landscape feedback OK")
+        print(f"  {direction}: both modes, rapid taps with selection, cancel events, center toggle and landscape feedback OK")
 
     change_direction(page, "horizontal")
     page.locator("#speed").fill("2")

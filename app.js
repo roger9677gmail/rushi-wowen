@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.6.2';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -764,6 +764,15 @@ viewer.addEventListener('wheel', event => {
   }
 }, {passive:false});
 let press = null;
+function speedStepAt(clientX) {
+  // Keep the physical left/right zones even when the text flows right to left.
+  const bounds = viewer.getBoundingClientRect();
+  const x = (clientX - bounds.left) / bounds.width;
+  return x < 1 / 3 ? -1 : x >= 2 / 3 ? 1 : 0;
+}
+function matchesPress(e) {
+  return press && press.id === e.pointerId && press.type === e.pointerType && e.timeStamp >= press.time;
+}
 function cancelReadingTap() {
   if (!press) return;
   press = null;
@@ -778,30 +787,42 @@ viewer.addEventListener('pointerdown', e => {
     if (playing) stop();
     return;
   }
-  press = { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp,
-    book: current, volume: readingVolume, playing };
+  press = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp,
+    step: speedStepAt(e.clientX), book: current, volume: readingVolume, playing };
+});
+// A second mouse press can select a word before pointerup. Suppress only
+// multi-click selection in the speed zones, keeping drag and long press.
+viewer.addEventListener('mousedown', e => {
+  if (e.button === 0 && e.detail > 1 && !e.target.closest('button') && speedStepAt(e.clientX)) {
+    e.preventDefault();
+  }
 });
 viewer.addEventListener('pointermove', e => {
-  if (press?.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 10) {
+  if (matchesPress(e) && Math.hypot(e.clientX - press.x, e.clientY - press.y) >= 10) {
     cancelReadingTap();
   }
 }, {passive:true});
-for (const type of ['pointercancel', 'pointerleave', 'contextmenu']) {
-  viewer.addEventListener(type, cancelReadingTap);
-}
+viewer.addEventListener('pointercancel', e => {
+  if (matchesPress(e)) cancelReadingTap();
+});
+viewer.addEventListener('pointerleave', e => {
+  // Touch has implicit capture. A leave from a previous tap must not
+  // cancel the next one, even if the browser has reused its pointer ID.
+  if (e.pointerType !== 'touch' && matchesPress(e)) cancelReadingTap();
+});
+viewer.addEventListener('contextmenu', cancelReadingTap);
 viewer.addEventListener('pointerup', e => {
+  if (!matchesPress(e)) return;
   const tap = press;
-  if (!tap || tap.id !== e.pointerId) return;
+  // A pre-existing selection can survive until after a short touch ends.
+  // Count each side tap once here, independently of selection and click.
   if (Math.hypot(e.clientX - tap.x, e.clientY - tap.y) >= 10 || e.timeStamp - tap.time >= 500 ||
-      e.target.closest('button') || window.getSelection()?.toString()) return cancelReadingTap();
+      e.target.closest('button') || (!tap.step && window.getSelection()?.toString())) return cancelReadingTap();
   press = null;
   if (!current || modal.open || document.hidden || tap.book !== current ||
       tap.volume !== readingVolume || tap.playing !== playing) return;
 
-  // Use physical left/right even when the text flows from right to left.
-  const bounds = viewer.getBoundingClientRect();
-  const x = (tap.x - bounds.left) / bounds.width;
-  const step = x < 1 / 3 ? -1 : x >= 2 / 3 ? 1 : 0;
+  const step = tap.step;
   const focus = reader.classList.contains('focus');
   if (step) {
     const previous = prefs.speed;
