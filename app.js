@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 const paths = {
   update: '<path d="M20.5 10a8.6 8.6 0 0 0-14.9-4L3 9m0-5v5h5m-4.5 5a8.6 8.6 0 0 0 14.9 4l2.6-3m0 5v-5h-5"/>',
@@ -215,10 +215,10 @@ function toggleStar(b) {
 // Keep the paragraph fraction for older bookmarks. New bookmarks also pin
 // the first readable character to the top (or right) edge across rewrapping.
 let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
-let frameInterval = 1000 / 60;
+let frameInterval = 1000 / 60, travel = 0;
 let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
-let readingVolume = null, endOffset = 0, lastPositionPaint = 0, lastSeek = -1;
+let readingVolume = null, endOffset = 0, lastPositionPaint = 0;
 const progressBar = $('#progress'), percentLabel = $('#percent'), chapterLabel = $('#chapter-name');
 const passage = $('#sutra');
 let viewportSize = 0, noteStart = 0, noteEnd = 0, notesAt = -Infinity;
@@ -227,8 +227,17 @@ let textBlock = null, lineMemo = null;
 // Both layouts use a positive distance from the start. RTL scrollLeft is
 // negative, whereas all other reading controls work in document order.
 const extent = () => vertical ? viewer.clientWidth : viewer.clientHeight;
-const offset = () => vertical ? -viewer.scrollLeft : viewer.scrollTop;
+// Some mobile browsers quantize native scrolling to whole CSS pixels.
+// In playback only the passage moves. Count that fractional distance along
+// with any native movement (including the start of a manual swipe).
+const offset = () => (vertical ? -viewer.scrollLeft : viewer.scrollTop) + travel;
+function resetTravel() {
+  if (!travel) return;
+  travel = 0;
+  passage.style.transform = '';
+}
 const seek = value => {
+  resetTravel();
   if (vertical) viewer.scrollLeft = -value;
   else viewer.scrollTop = value;
 };
@@ -236,6 +245,7 @@ const positionOf = (el, right) => vertical
   ? (right ?? passage.getBoundingClientRect().right) - el.getBoundingClientRect().right
   : el.offsetTop;
 function measure() {
+  resetTravel();
   cancelAnimationFrame(resizeFrame);
   resizeFrame = 0;
   measuredWidth = viewer.clientWidth;
@@ -410,7 +420,6 @@ function saveProgress(position) {
 }
 function jump(y, pin = null) {
   pos = clamp(y, 0, maxScroll);
-  lastSeek = -1;
   seek(pos);
   // Keep the same character through successive rotations, even if it now
   // falls in the middle of a wider line or the viewport ends at the footer.
@@ -662,6 +671,8 @@ function stop() {
   if (playing) {
     playing = false;
     cancelAnimationFrame(frame);
+    // Hand the displayed position back to touch scrolling in one paint.
+    if (travel) seek(Math.round(offset()));
     updatePosition();
     showPlay();
     lock?.release().catch(() => {});
@@ -676,23 +687,24 @@ function advance(now) {
     frame = requestAnimationFrame(advance);
     return;
   }
-  // Keep the fractional distance across frames, but move only the native
-  // scroller. A second transform on the full text can land one frame later.
-  // Follow the display cadence without catching up a long stall in one jump.
-  const elapsed = clamp(now - then, 0, 40);
-  const dt = Math.min(elapsed, frameInterval * 1.25);
-  if (elapsed > 0) frameInterval += (elapsed - frameInterval) * .2;
-  then = now;
-  pos = Math.min(maxScroll, pos + dt * baseSpeed * prefs.speed / 10000);
-  const scale = window.devicePixelRatio || 1;
-  const target = Math.round(pos * scale) / scale;
-  if (target !== lastSeek) {
-    seek(target);
-    lastSeek = target;
-  }
+  // Read the previous frame's layout before changing the transform. Keep
+  // progress, character tracking and note preparation off the hot path.
   if (now - lastPositionPaint >= 100) {
     lastPositionPaint = now;
     updatePosition(pos, true);
+  }
+  // Average normal frame times, including slower displays. Ignore long
+  // stalls rather than catching up all the missed distance in one frame.
+  const elapsed = now - then;
+  then = now;
+  if (elapsed > 0 && pos < maxScroll) {
+    if (elapsed < 64) frameInterval += (Math.min(elapsed, frameInterval * 2) - frameInterval) * .25;
+    const next = Math.min(maxScroll, pos + frameInterval * baseSpeed * prefs.speed / 10000);
+    travel += next - pos;
+    pos = next;
+    passage.style.transform = vertical
+      ? `translate3d(${travel}px,0,0)`
+      : `translate3d(0,${-travel}px,0)`;
   }
   if (pos < maxScroll) {
     frame = requestAnimationFrame(advance);
@@ -718,7 +730,6 @@ function start() {
   if (maxScroll < 1) return notify(journal.completed ? '本次已記錄' : '讀完請點經末的「讀誦完畢」');
   if (offset() >= maxScroll - 1) manualJump(0);
   pos = Math.max(0, offset());
-  lastSeek = -1;
   playing = true;
   showPlay();
   wake();

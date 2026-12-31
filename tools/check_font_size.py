@@ -3,7 +3,7 @@ import argparse
 
 from playwright.sync_api import expect
 
-from check_reader import install, run
+from check_reader import expect_movement, install, paused_position, run
 from check_rotation import LANDSCAPE, PORTRAIT, lines, turn
 from check_vertical import change_direction
 
@@ -103,13 +103,11 @@ def check_layout(page, direction, viewport):
     page.locator("#progress").fill("440")
     page.locator("#speed").fill("40")
     resize(page, 26)
-    position = page.locator("#viewport").evaluate("v => v.scrollTop - v.scrollLeft")
+    position = paused_position(page)
     page.locator("#play").tap()
-    page.wait_for_function("""old => {
-        const v = document.querySelector('#viewport');
-        return v.scrollTop - v.scrollLeft > old + 5;
-    }""", arg=position, timeout=4500)
+    expect_movement(page, 5)
     page.locator("#play").tap()
+    assert paused_position(page) >= position + 4, "pause lost scroll progress"
     print(" ", direction, viewport, "font changes, annotation bounds, offline resume, end and playback OK", flush=True)
 
 

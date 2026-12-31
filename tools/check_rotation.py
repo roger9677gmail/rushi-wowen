@@ -1,7 +1,7 @@
 """Phone rotation must keep the same printed characters in view."""
 import argparse
 
-from check_reader import install, run
+from check_reader import install, paused_position, run, speed_sample
 from check_vertical import change_direction
 
 PORTRAIT = {"width": 390, "height": 844}
@@ -92,12 +92,9 @@ def playing_turn(page):
         assert page.locator("#play").get_attribute("aria-pressed") == "true"
         assert visible[0]["start"] <= original[1]["start"] <= visible[-1]["stop"], (
             "Jump during auto-scroll", size, original[:2], visible[0])
-    position = "v => v.scrollTop - v.scrollLeft"
-    viewport = page.locator("#viewport")
-    previous = viewport.evaluate(position)
-    page.wait_for_timeout(700)
-    assert viewport.evaluate(position) > previous, "Scrolling froze after rotation"
+    assert speed_sample(page, 700) > 0, "Scrolling froze after rotation"
     page.locator("#play").tap()
+    paused_position(page)
 
 
 def check_rotation(page):

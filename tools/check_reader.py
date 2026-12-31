@@ -52,13 +52,38 @@ def check_width(page):
         assert -1 <= box["y"] < box["y"] + box["height"] <= size["height"] + 1, (selector, box)
 
 
+# Track the rendered page relative to its reading edge, independently of
+# which part of the motion the browser reports as a native scroll.
+READING_DISTANCE = """() => {
+    const view = document.querySelector('#viewport');
+    const frame = view.getBoundingClientRect();
+    const text = view.querySelector('#sutra').getBoundingClientRect();
+    return getComputedStyle(view).writingMode === 'vertical-rl'
+        ? text.right - frame.right : frame.top - text.top;
+}"""
+
+
+def expect_movement(page, pixels=2):
+    target = page.evaluate(READING_DISTANCE) + pixels
+    page.wait_for_function(f"target => ({READING_DISTANCE})() > target", arg=target, timeout=5000)
+
+
+def paused_position(page):
+    # At rest the native scroll position must match the visible page.
+    native = page.locator("#viewport").evaluate("v => v.scrollTop - v.scrollLeft")
+    visible = page.evaluate(READING_DISTANCE)
+    assert abs(native - visible) <= 1, ("Position mismatch after pause", native, visible)
+    return native
+
+
 def speed_sample(page, ms=1000):
     # Use measured elapsed time so slow CI frames do not inflate the result.
-    return page.locator("#viewport").evaluate("""async (el, ms) => {
-        const top = el.scrollTop, start = performance.now();
+    return page.evaluate(f"""async ms => {{
+        const distance = {READING_DISTANCE};
+        const origin = distance(), start = performance.now();
         await new Promise(resolve => setTimeout(resolve, ms));
-        return (el.scrollTop - top) * 1000 / (performance.now() - start);
-    }""", ms)
+        return (distance() - origin) * 1000 / (performance.now() - start);
+    }}""", ms)
 
 
 def expect_progress(page, fraction):
@@ -128,13 +153,15 @@ def check_reader(page):
     speed = page.locator("#speed")
     assert speed.input_value() == "10"
     page.locator("#play").tap()
-    page.wait_for_function("document.querySelector('#viewport').scrollTop > 1")
+    expect_movement(page)
     slow = speed_sample(page)
     speed.fill("40")
     fast = speed_sample(page)
     page.locator("#play").tap()
     assert slow > 0 and fast > 1.8 * slow, (slow, fast)
+    position = paused_position(page)
     assert abs(speed_sample(page, 500)) < 1, "scrolling continued after pause"
+    assert paused_position(page) == position
     print(f"  speed {slow:.1f} -> {fast:.1f} px/s, pause OK")
 
     page.locator("#progress").fill("400")

@@ -1,4 +1,4 @@
-"""Check 4x motion and annotations in the phone-sized offline reader.
+"""Check fractional motion, 4x playback and annotations in the offline reader.
 
 These measurements cover layout and frame pacing, not physical iPhone paints.
 """
@@ -9,11 +9,72 @@ from playwright.sync_api import expect
 from check_reader import install, run
 
 
+CADENCE = r"""(v, vertical) => {
+    const play = document.querySelector('#play'), speed = document.querySelector('#speed');
+    const bounds = v.getBoundingClientRect();
+    const axis = r => vertical ? r.right - bounds.right : bounds.top - r.top;
+    const glyph = Array.from(v.querySelectorAll('.noted .han')).find(g => {
+        const d = -axis(g.getBoundingClientRect());
+        const extent = vertical ? bounds.width : bounds.height;
+        return d > extent * .5 && d < extent * .95;
+    });
+    const read = () => axis(glyph.getBoundingClientRect());
+    const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+    const queue = new Map();
+    let id = 0;
+    window.requestAnimationFrame = fn => { queue.set(++id, fn); return id; };
+    window.cancelAnimationFrame = key => queue.delete(key);
+    const step = t => {
+        const callbacks = [...queue.values()];
+        queue.clear();
+        if (!callbacks.length) throw Error('No playback callback');
+        callbacks.forEach(fn => fn(t));
+    };
+    const results = [];
+    try {
+        for (const [rate, hz] of [[10,60],[2,120],[10,30]]) {
+            speed.value = rate;
+            speed.dispatchEvent(new Event('input'));
+            play.click();
+            let t = performance.now();
+            for (let i = 0; i < 40; i++) step(t += 1000 / hz);
+            let prev = read();
+            const steps = [];
+            for (let i = 0; i < 60; i++) {
+                step(t += 1000 / hz);
+                const current = read();
+                steps.push(current - prev);
+                prev = current;
+            }
+            const mean = steps.reduce((a,b) => a+b, 0) / steps.length;
+            const spread = Math.max(...steps) - Math.min(...steps);
+            if (Math.min(...steps) <= 0 || spread > .04)
+                throw Error('Uneven glyph movement at ' + hz + 'Hz: ' + steps.slice(0,12));
+            play.click();
+            if (Math.abs(read() - prev) > .55) throw Error('Pause changed position');
+            results.push(mean * hz * 10 / rate);
+        }
+    } finally {
+        window.requestAnimationFrame = raf;
+        window.cancelAnimationFrame = cancel;
+        speed.value = 40;
+        speed.dispatchEvent(new Event('input'));
+    }
+    if (Math.max(...results) > Math.min(...results) * 1.02)
+        throw Error('Speed changed with refresh rate: ' + results);
+    return results.map(n => +n.toFixed(2));
+}"""
+
+
 SAMPLE = r"""async (v, vertical) => {
     const text = document.querySelector('#sutra'), play = document.querySelector('#play');
     const bounds = v.getBoundingClientRect();
     const extent = vertical ? bounds.width : bounds.height;
-    const position = () => vertical ? -v.scrollLeft : v.scrollTop;
+    const native = () => vertical ? -v.scrollLeft : v.scrollTop;
+    const position = () => {
+        const box = text.getBoundingClientRect();
+        return vertical ? box.right - bounds.right : bounds.top - box.top;
+    };
     const start = position();
     const axis = r => vertical ? bounds.right - r.right : r.top - bounds.top;
     const cross = r => vertical ? r.top : r.left;
@@ -41,8 +102,9 @@ SAMPLE = r"""async (v, vertical) => {
     let prev = start, updates = 0, loaded = 0, maxStep = 0;
     const observer = new MutationObserver(() => updates++);
     observer.observe(document.querySelector('#percent'), {childList:true, subtree:true});
+    let origin = native();
     function sample() {
-        if (text.style.transform) throw Error('Unexpected second scroll transform');
+        if (native() !== origin) throw Error('Native scrolling moved during fractional playback');
         const now = position(), delta = now - prev, moved = now - start;
         if (delta < 0) faults.reversals++;
         prev = now;
@@ -60,6 +122,13 @@ SAMPLE = r"""async (v, vertical) => {
         }
         return delta;
     }
+    function pause() {
+        play.click();
+        origin = native();
+        if (Math.abs(position() - prev) > .55 || Math.abs(position() - origin) > .1)
+            throw Error('Position did not transfer to native scrolling');
+        prev = position();
+    }
 
     // Measure real browser frames before advancing a longer distance.
     const raf = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
@@ -73,7 +142,7 @@ SAMPLE = r"""async (v, vertical) => {
         gaps.push(t-last);
         last = t;
     }
-    play.click();
+    pause();
     observer.disconnect();
     gaps.sort((a,b) => a-b);
     const moved = position() - start;
@@ -98,7 +167,7 @@ SAMPLE = r"""async (v, vertical) => {
             if (late) stallPx = Math.max(stallPx, delta);
             else if (i) ticks.push(delta);
         }
-        play.click();
+        pause();
     } finally {
         window.requestAnimationFrame = raf;
         window.cancelAnimationFrame = cancel;
@@ -172,6 +241,8 @@ def test_scroll(page):
         for jump in (750, 130, 450):
             page.locator('#progress').fill(str(jump))
             assert check_notes(view) == dimensions, (vertical, size, jump, 'paragraph reflow')
+        cadence = view.evaluate(CADENCE, vertical)
+        print('  normalized px/s (60, 120, 30 Hz)', cadence)
         result = view.evaluate(SAMPLE, vertical)
         print('  vertical' if vertical else '  horizontal', size, result, flush=True)
         results.append(result)

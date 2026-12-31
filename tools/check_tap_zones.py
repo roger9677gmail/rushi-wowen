@@ -4,7 +4,7 @@ import argparse
 
 from playwright.sync_api import expect
 
-from check_reader import install, open_book, run
+from check_reader import expect_movement, install, open_book, paused_position, run
 from check_vertical import change_direction
 
 
@@ -21,23 +21,12 @@ def tap(page, fraction, speed, playing):
     state(page, speed, playing)
 
 
-def distance(page):
-    return page.locator("#viewport").evaluate("v => v.scrollTop + Math.abs(v.scrollLeft)")
-
-
-def expect_movement(page):
-    page.wait_for_function("""start => {
-        const v = document.querySelector('#viewport');
-        return v.scrollTop + Math.abs(v.scrollLeft) > start + 2;
-    }""", arg=distance(page), timeout=5000)
-
-
 def exercise_zones(page):
     # Probe just inside either side of the one-third and two-thirds boundaries.
-    start = distance(page)
+    start = paused_position(page)
     tap(page, .30, 9, False)
     tap(page, .70, 10, False)
-    assert distance(page) == start, "adjusting the speed moved a paused reader"
+    assert paused_position(page) == start, "adjusting the speed moved a paused reader"
     tap(page, .38, 10, True)
     expect_movement(page)
     # A side tap must not stop and restart the player, even briefly.
@@ -53,6 +42,7 @@ def exercise_zones(page):
     expect_movement(page)
     assert page.evaluate("() => { playObserver.disconnect(); return playChanges; }") == 0
     tap(page, .62, 11, False)
+    assert paused_position(page) > start, "pause lost scroll progress"
     tap(page, .12, 10, False)
 
 

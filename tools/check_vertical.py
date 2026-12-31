@@ -3,7 +3,7 @@ import argparse
 
 from playwright.sync_api import expect
 
-from check_reader import install, run
+from check_reader import expect_movement, install, paused_position, run
 
 
 def change_direction(page, direction):
@@ -43,11 +43,12 @@ def check_vertical(page):
             && punctuation.getBoundingClientRect().bottom <= chars[4].getBoundingClientRect().top + 1;
     }""")
     page.locator("#play").tap()
-    page.wait_for_function("document.querySelector('#viewport').scrollLeft < -4")
+    expect_movement(page, 4)
     page.locator("#play").tap()
-    pos = view.evaluate("el => el.scrollLeft")
+    pos = paused_position(page)
+    assert pos >= 4
     page.wait_for_timeout(200)
-    assert view.evaluate("el => el.scrollLeft") == pos
+    assert paused_position(page) == pos
     chapter.tap()
     page.locator("#panel [data-anchor]").filter(has_text="離色離相分第二十").tap()
     expect(chapter).to_contain_text("第二十")
