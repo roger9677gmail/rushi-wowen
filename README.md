@@ -84,7 +84,7 @@
 - 執行 `python tools/check_share.py --browser both` 模擬分享與複製網址，檢查離線 QR Code、分享取消、手動複製及閱讀進度保留。
 - 執行 `python tools/check_status_bar.py --browser both`，模擬手機上方安全區域，檢查經藏、讀誦、專注模式、離線重開及橫直切換時的頂端配色。系統時鐘和圖示需用 iPhone 實機確認。
 - 執行 `python tools/check_tap_zones.py --browser both`，逐次核對一般與專注模式下連點加減速的結果，並檢查選字、觸控取消、播放狀態、滑動防誤觸及離線速度記憶。
-- 執行 `python tools/check_swipe.py --browser both`，模擬自動捲過三個畫面再用手滑動，檢查橫書、直書和專注模式下，按住和雙向滑動時的經文位置。
+- 執行 `python tools/check_swipe.py --browser both`，模擬自動捲過三個畫面，讓瀏覽器先記住滑動起點再送出觸碰事件。檢查一般和專注模式下，橫書及直書在按住、雙向滑動、放手後慣性捲動與恢復播放時的位置。
 - 執行 `python tools/check_journal.py --browser both`，檢查讀誦計時、背景切換、跨日換月、每日明細、每部經統計、長經換卷和自訂經文。
 - 執行 `python tools/check_completion.py --browser both`，檢查離線續讀、橫書與直書捲至經末、重讀、跨卷及避免重複計次。
 - 執行 `python tools/check_vertical.py --browser both` 與 `python tools/check_volumes.py --browser both` 檢查直書、標點、跨卷續讀及搜尋。

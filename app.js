@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 // Share the public home page even from a private book or a reading bookmark.
 const APP_URL = $('meta[property="og:url"]').content;
@@ -219,7 +219,7 @@ function toggleStar(b) {
 // Keep the paragraph fraction for older bookmarks. New bookmarks also pin
 // the first readable character to the top (or right) edge across rewrapping.
 let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
-let frameInterval = 1000 / 60, travel = 0, press = null;
+let frameInterval = 1000 / 60, fractionPx = 0, press = null;
 let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
 let readingVolume = null, endOffset = 0, lastPositionPaint = 0;
@@ -231,41 +231,37 @@ let textBlock = null, lineMemo = null;
 // Both layouts use a positive distance from the start. RTL scrollLeft is
 // negative, whereas all other reading controls work in document order.
 const extent = () => vertical ? viewer.clientWidth : viewer.clientHeight;
-// Some mobile browsers quantize native scrolling to whole CSS pixels.
-// During playback the passage can be several screens ahead of the scroller.
-const offset = () => (vertical ? -viewer.scrollLeft : viewer.scrollTop) + travel;
-function resetTravel() {
-  if (!travel) return;
-  travel = 0;
+const nativeOffset = () => vertical ? -viewer.scrollLeft : viewer.scrollTop;
+const offset = () => nativeOffset() + fractionPx;
+function clearFraction() {
+  fractionPx = 0;
   passage.style.transform = '';
 }
-const seek = value => {
-  resetTravel();
+function scrollToOffset(value) {
   if (vertical) viewer.scrollLeft = -value;
   else viewer.scrollTop = value;
-};
-function translatePassage(distance) {
-  if (!distance) return resetTravel();
-  travel = distance;
-  passage.style.transform = vertical
-    ? `translate3d(${distance}px,0,0)`
-    : `translate3d(0,${-distance}px,0)`;
 }
-function prepareSwipe() {
-  if (!playing || Math.abs(travel) <= .5) return;
-  // A native pan can lock in its origin before pointermove/pointercancel.
-  // Transfer the visible distance now and retain only the fractional pixel
-  // so repeated speed taps do not round away the progress between them.
-  const visible = offset();
-  seek(Math.round(visible));
-  pos = visible;
-  translatePassage(visible - offset());
+function seek(value) {
+  clearFraction();
+  scrollToOffset(value);
+}
+function movePlayback(next) {
+  // A pan can latch the native scroll position before JS sees the touch.
+  // Keep whole pixels in the scroller throughout playback. The text layer
+  // supplies only the subpixel remainder and stays mounted even at zero.
+  const whole = Math.round(next);
+  if (whole !== Math.round(pos)) scrollToOffset(whole);
+  fractionPx = next - whole;
+  pos = next;
+  passage.style.transform = vertical
+    ? `translate3d(${fractionPx}px,0,0)`
+    : `translate3d(0,${-fractionPx}px,0)`;
 }
 const positionOf = (el, right) => vertical
   ? (right ?? passage.getBoundingClientRect().right) - el.getBoundingClientRect().right
   : el.offsetTop;
 function measure() {
-  resetTravel();
+  clearFraction();
   cancelAnimationFrame(resizeFrame);
   resizeFrame = 0;
   measuredWidth = viewer.clientWidth;
@@ -691,12 +687,9 @@ function stop() {
   press = null;
   if (playing) {
     playing = false;
-    viewer.removeEventListener('touchstart', prepareSwipe);
     cancelAnimationFrame(frame);
-    // After prepareSwipe the native scroller already owns the gesture.
-    // Avoid writing a new scroll position over the user's first movement.
-    if (Math.abs(travel) <= .5) resetTravel();
-    else seek(Math.round(offset()));
+    // Never issue a scroll command while a finger or momentum owns the view.
+    clearFraction();
     updatePosition();
     showPlay();
     lock?.release().catch(() => {});
@@ -725,9 +718,7 @@ function advance(now) {
   then = now;
   if (elapsed > 0 && pos < maxScroll) {
     if (elapsed < 64) frameInterval += (Math.min(elapsed, frameInterval * 2) - frameInterval) * .25;
-    const next = Math.min(maxScroll, pos + frameInterval * baseSpeed * prefs.speed / 10000);
-    translatePassage(travel + (next - pos));
-    pos = next;
+    movePlayback(Math.min(maxScroll, pos + frameInterval * baseSpeed * prefs.speed / 10000));
   }
   if (pos < maxScroll) {
     frame = requestAnimationFrame(advance);
@@ -755,9 +746,6 @@ function start() {
   pos = Math.max(0, offset());
   press = null;
   playing = true;
-  // Keep touchstart synchronous with native panning while playing. Never
-  // prevent its default action: scrolling and pinch zoom stay native.
-  viewer.addEventListener('touchstart', prepareSwipe, {passive:false});
   showPlay();
   wake();
   frameInterval = 1000 / 60;
@@ -774,9 +762,13 @@ function toggleFocus() {
   if (active) notify('左側減速・中央暫停或繼續・右側加速');
 }
 viewer.addEventListener('scroll', () => {
-  if (playing || resizeFrame || sizeChanged()) return;
+  if (resizeFrame || sizeChanged()) return;
   const previous = lastSnapshot;
-  updatePosition();
+  if (playing) {
+    // A native swipe may start before the matching pointercancel arrives.
+    if (Math.abs(nativeOffset() - pos) <= 1) return;
+    stop();
+  } else updatePosition();
   if (previous && (previous.percent !== lastSnapshot.percent || previous.top !== lastSnapshot.top)) {
     manualPosition();
   }
@@ -813,7 +805,6 @@ viewer.addEventListener('pointerdown', e => {
     if (playing) stop();
     return;
   }
-  prepareSwipe();
   press = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp,
     step: speedStepAt(e.clientX), book: current, volume: readingVolume, playing };
 });

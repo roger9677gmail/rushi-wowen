@@ -8,8 +8,8 @@ from check_reader import install, open_book, paused_position, run
 from check_vertical import change_direction
 
 
-# Advance the regular player by several screens, then model a native browser
-# that remembers the scroll offset on contact, before cancelling the pointer.
+# The browser may lock the gesture origin before delivering ANY touch event.
+# In particular, do not take the first measurement after pointerdown.
 SWIPE = r"""(view, sign) => {
     const text = view.querySelector('#sutra'), play = document.querySelector('#play');
     const bounds = view.getBoundingClientRect();
@@ -45,15 +45,17 @@ SWIPE = r"""(view, sign) => {
         }
         const before = visible();
         if (before - start < 3 * extent) throw Error('Did not travel three screens');
-        send('pointerdown');
         const origin = native();
+        send('pointerdown');
         for (let i = 0; i < 4; i++) tick();
         const held = visible();
+        if (origin !== native()) throw Error('Touch changed the native swipe origin');
         const target = origin + sign * 96;
         if (sign > 0) send('pointermove', 20);
+        else send('pointercancel');
         if (vertical) view.scrollLeft = -target;
         else view.scrollTop = target;
-        send('pointercancel');
+        if (sign > 0) send('pointercancel');
         return {before, origin, held, target, after:visible()};
     } finally {
         window.requestAnimationFrame = raf;
@@ -86,6 +88,28 @@ def check_swipe(page):
                 expect(page.locator("#play")).to_have_attribute("aria-pressed", "false")
                 expect(page.locator("#speed")).to_have_value("40")
                 assert abs(paused_position(page) - m["target"]) <= .51, m
+                # Model decreasing native momentum after the touch ends,
+                # then resume without allowing the old position to reappear.
+                final = view.evaluate("""async (v, sign) => {
+                    const rtl = getComputedStyle(v).writingMode === 'vertical-rl';
+                    const native = () => rtl ? -v.scrollLeft : v.scrollTop;
+                    let y = native();
+                    for (const delta of [18, 13, 9, 5, 3]) {
+                        y += sign * delta;
+                        if (rtl) v.scrollLeft = -y;
+                        else v.scrollTop = y;
+                        await new Promise(requestAnimationFrame);
+                        if (Math.abs(native() - y) > .51) throw Error('Momentum was overwritten');
+                    }
+                    return y;
+                }""", sign)
+                assert abs(final - m["target"] - sign * 48) <= .51, m
+                box = view.bounding_box()
+                center = (box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+                page.touchscreen.tap(*center)
+                page.wait_for_function("y => viewer.scrollTop - viewer.scrollLeft > y + 2", arg=final)
+                page.touchscreen.tap(*center)
+                assert final < paused_position(page) < final + 150, m
             if focus:
                 page.locator("#leave-focus").tap()
             print(f"  {direction}, focus={focus}: contact, hold and both swipe directions OK", flush=True)

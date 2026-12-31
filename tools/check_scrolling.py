@@ -102,10 +102,9 @@ SAMPLE = r"""async (v, vertical) => {
     let prev = start, updates = 0, loaded = 0, maxStep = 0;
     const observer = new MutationObserver(() => updates++);
     observer.observe(document.querySelector('#percent'), {childList:true, subtree:true});
-    let origin = native();
     function sample() {
-        if (native() !== origin) throw Error('Native scrolling moved during fractional playback');
         const now = position(), delta = now - prev, moved = now - start;
+        if (Math.abs(now - native()) > .51) throw Error('Native swipe origin lags behind the text');
         if (delta < 0) faults.reversals++;
         prev = now;
         maxStep = Math.max(maxStep, delta);
@@ -124,8 +123,7 @@ SAMPLE = r"""async (v, vertical) => {
     }
     function pause() {
         play.click();
-        origin = native();
-        if (Math.abs(position() - prev) > .55 || Math.abs(position() - origin) > .1)
+        if (Math.abs(position() - prev) > .55 || Math.abs(position() - native()) > .1)
             throw Error('Position did not transfer to native scrolling');
         prev = position();
     }
