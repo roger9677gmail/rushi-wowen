@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 const $ = (selector, parent = document) => parent.querySelector(selector);
 // Share the public home page even from a private book or a reading bookmark.
 const APP_URL = $('meta[property="og:url"]').content;
@@ -219,7 +219,7 @@ function toggleStar(b) {
 // Keep the paragraph fraction for older bookmarks. New bookmarks also pin
 // the first readable character to the top (or right) edge across rewrapping.
 let anchors = [], chapters = [], pos = 0, playing = false, frame = 0, then = 0;
-let frameInterval = 1000 / 60, travel = 0;
+let frameInterval = 1000 / 60, travel = 0, press = null;
 let maxScroll = 0, baseSpeed = 0, savedAt = 0, lock = null;
 let readingIndex = 0, lastSnapshot = null, saveTimer, initialPage = true;
 let readingVolume = null, endOffset = 0, lastPositionPaint = 0;
@@ -232,8 +232,7 @@ let textBlock = null, lineMemo = null;
 // negative, whereas all other reading controls work in document order.
 const extent = () => vertical ? viewer.clientWidth : viewer.clientHeight;
 // Some mobile browsers quantize native scrolling to whole CSS pixels.
-// In playback only the passage moves. Count that fractional distance along
-// with any native movement (including the start of a manual swipe).
+// During playback the passage can be several screens ahead of the scroller.
 const offset = () => (vertical ? -viewer.scrollLeft : viewer.scrollTop) + travel;
 function resetTravel() {
   if (!travel) return;
@@ -245,6 +244,23 @@ const seek = value => {
   if (vertical) viewer.scrollLeft = -value;
   else viewer.scrollTop = value;
 };
+function translatePassage(distance) {
+  if (!distance) return resetTravel();
+  travel = distance;
+  passage.style.transform = vertical
+    ? `translate3d(${distance}px,0,0)`
+    : `translate3d(0,${-distance}px,0)`;
+}
+function prepareSwipe() {
+  if (!playing || Math.abs(travel) <= .5) return;
+  // A native pan can lock in its origin before pointermove/pointercancel.
+  // Transfer the visible distance now and retain only the fractional pixel
+  // so repeated speed taps do not round away the progress between them.
+  const visible = offset();
+  seek(Math.round(visible));
+  pos = visible;
+  translatePassage(visible - offset());
+}
 const positionOf = (el, right) => vertical
   ? (right ?? passage.getBoundingClientRect().right) - el.getBoundingClientRect().right
   : el.offsetTop;
@@ -672,11 +688,15 @@ async function wake() {
   } catch { /* The platform may deny wake locks in low power mode. */ }
 }
 function stop() {
+  press = null;
   if (playing) {
     playing = false;
+    viewer.removeEventListener('touchstart', prepareSwipe);
     cancelAnimationFrame(frame);
-    // Hand the displayed position back to touch scrolling in one paint.
-    if (travel) seek(Math.round(offset()));
+    // After prepareSwipe the native scroller already owns the gesture.
+    // Avoid writing a new scroll position over the user's first movement.
+    if (Math.abs(travel) <= .5) resetTravel();
+    else seek(Math.round(offset()));
     updatePosition();
     showPlay();
     lock?.release().catch(() => {});
@@ -686,7 +706,9 @@ function stop() {
 }
 function advance(now) {
   if (!playing) return;
-  if (resizeFrame) {
+  // Keep the touched line under the finger while distinguishing a tap
+  // from a drag. Leave the playback session and wake lock intact.
+  if (resizeFrame || press) {
     then = now;
     frame = requestAnimationFrame(advance);
     return;
@@ -704,11 +726,8 @@ function advance(now) {
   if (elapsed > 0 && pos < maxScroll) {
     if (elapsed < 64) frameInterval += (Math.min(elapsed, frameInterval * 2) - frameInterval) * .25;
     const next = Math.min(maxScroll, pos + frameInterval * baseSpeed * prefs.speed / 10000);
-    travel += next - pos;
+    translatePassage(travel + (next - pos));
     pos = next;
-    passage.style.transform = vertical
-      ? `translate3d(${travel}px,0,0)`
-      : `translate3d(0,${-travel}px,0)`;
   }
   if (pos < maxScroll) {
     frame = requestAnimationFrame(advance);
@@ -734,7 +753,11 @@ function start() {
   if (maxScroll < 1) return notify(journal.completed ? '本次已記錄' : '讀完請點經末的「讀誦完畢」');
   if (offset() >= maxScroll - 1) manualJump(0);
   pos = Math.max(0, offset());
+  press = null;
   playing = true;
+  // Keep touchstart synchronous with native panning while playing. Never
+  // prevent its default action: scrolling and pinch zoom stay native.
+  viewer.addEventListener('touchstart', prepareSwipe, {passive:false});
   showPlay();
   wake();
   frameInterval = 1000 / 60;
@@ -767,7 +790,6 @@ viewer.addEventListener('wheel', event => {
     seek(offset() + event.deltaY * unit);
   }
 }, {passive:false});
-let press = null;
 function speedStepAt(clientX) {
   // Keep the physical left/right zones even when the text flows right to left.
   const bounds = viewer.getBoundingClientRect();
@@ -791,6 +813,7 @@ viewer.addEventListener('pointerdown', e => {
     if (playing) stop();
     return;
   }
+  prepareSwipe();
   press = { id: e.pointerId, type: e.pointerType, x: e.clientX, y: e.clientY, time: e.timeStamp,
     step: speedStepAt(e.clientX), book: current, volume: readingVolume, playing };
 });

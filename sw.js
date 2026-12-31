@@ -1,7 +1,7 @@
 'use strict';
 
 const prefix = 'rushi-wowen-';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 const version = prefix + APP_VERSION;
 const files = [
   './', './index.html', './style.css', './journal.js', './app.js', './manifest.webmanifest',
